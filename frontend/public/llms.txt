@@ -7,7 +7,7 @@ RunSight is a replay debugger for learning: the program runs once on a server un
 - Live app: https://runsight.tech/
 - Terms of use: https://runsight.tech/terms
 - Privacy notice: https://runsight.tech/privacy
-- Source code: https://github.com/abdelrahman-ah1/code-visualizer
+- Source code: https://github.com/abdelrahman-ah1/run-sight
 
 ## What it shows
 
