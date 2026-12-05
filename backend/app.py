@@ -880,8 +880,56 @@ if PUBLIC:
         return HTMLResponse(page.read_text(encoding="utf-8"), headers={"cache-control": "no-cache"})
 
 
+# What a visitor without JavaScript, and a crawler that does not run it, should still read on the first screen: the
+# page's own heading and text, and the way from it to the pages under /learn.
+HOME_INTRO = """<section id="intro" class="rs-intro">
+<div class="rs-intro-inner">
+<p class="rs-eyebrow">What this is</p>
+<h1>RunSight: a Python and C++ code visualizer</h1>
+<p class="rs-lede">Record a Python or C++ program once, then step through it forwards and backwards. Every variable, object and pointer is drawn where it lives, and replaying never runs your code again.</p>
+<nav class="rs-links" aria-label="Pages">
+<a href="/learn/python-visualizer">Python visualizer</a>
+<a href="/learn/cpp-visualizer">C++ visualizer</a>
+<a href="/learn/aliasing">Python aliasing</a>
+</nav>
+<p class="rs-version">RunSight v1.1 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Local backend + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
+</div>
+<style>
+.rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
+  background:var(--bg); color:var(--ink); font-family:'Inter Variable', Inter, system-ui, sans-serif; font-size:14px; line-height:1.55; }
+@media (prefers-color-scheme: dark) { .rs-intro { --bg:#0d0f12; --panel:#14171c; --raised:#1b2027; --ink:#e8eaed; --muted:#9aa3ae; --line:#2e3540; --accent:#7aa8ff; --signal-ink:#f5b544; } }
+.rs-intro { padding:36px 28px 44px; }
+.rs-intro-inner { max-width:1500px; margin:auto; padding:32px 28px 34px; border:1px solid var(--line); border-radius:16px; background:var(--panel); }
+.rs-intro-inner > * { max-width:44rem; }
+.rs-eyebrow { margin:0 0 6px; font:500 11px 'JetBrains Mono Variable', ui-monospace, monospace; letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); }
+.rs-intro h1 { margin:0 0 10px; font-family:'Space Grotesk Variable', 'Inter Variable', Inter, system-ui, sans-serif; font-size:clamp(20px,2.2vw,26px); font-weight:600; letter-spacing:-.02em; line-height:1.2; }
+.rs-lede { margin:0 0 18px; color:var(--muted); }
+.rs-links { display:flex; flex-wrap:wrap; gap:10px; }
+.rs-links a { display:inline-block; border:1px solid var(--line); border-radius:10px; background:var(--raised); color:var(--ink);
+  padding:10px 14px; min-height:44px; font-size:13px; font-weight:500; text-decoration:none; }
+.rs-links a:hover { border-color:color-mix(in srgb, var(--ink) 35%, var(--line)); }
+.rs-links a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.rs-version { margin:16px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
+.rs-version a { color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px; }
+.rs-version a:hover { text-decoration-thickness:2px; }
+.rs-version a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
+@media (max-width:640px) { .rs-intro { padding:24px 14px 32px; } .rs-intro-inner { padding:22px 18px 26px; border-radius:14px; } }
+</style>
+</section>
+"""
+
+
 # Public mode: the built frontend (npm run build) from the same address, so the page and /api share one origin. Mounted
 # last, so every /api route above wins.
+if PUBLIC and (STATIC_DIR / "index.html").is_file():
+    @app.get("/", response_class=HTMLResponse)
+    def home():
+        page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if 'id="intro"' not in page:                       # the text lives in the page, not only in the app's JavaScript
+            page = page.replace("</body>", HOME_INTRO + "</body>", 1)
+        return HTMLResponse(page, headers={"cache-control": "no-cache"})
+
+
 if PUBLIC and STATIC_DIR.is_dir():
     from fastapi.staticfiles import StaticFiles
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="frontend")

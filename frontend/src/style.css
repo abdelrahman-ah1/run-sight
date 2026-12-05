@@ -32,7 +32,7 @@ h2 small,h3 small { margin-left:8px; }
 /* The brand heads the page: the RunSight lockup (the light or the dark artwork, whichever the theme needs) and, in an
    exported session, the note that says so beside it. */
 .brand { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin:0 0 8px; }
-.brand-logo { display:block; height:26px; width:auto; }
+.brand-logo { display:block; height:40px; width:auto; }
 .brand-note { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); }
 button,select,input { font:inherit; }
 button,select,.file-label { border:1px solid var(--line); border-radius:10px; background:var(--raised); color:var(--ink); padding:10px 14px; min-height:44px; cursor:pointer; font-size:13px; transition:border-color .12s, background-color .12s; }
@@ -59,7 +59,7 @@ button.primary:hover:not(:disabled) { border-color:var(--signal); background:col
 main[data-loaded] header { margin-bottom:14px; }
 main[data-loaded] h1 { font-size:20px; letter-spacing:-.02em; }
 main[data-loaded] .brand { margin-bottom:6px; }
-main[data-loaded] .brand-logo { height:20px; }
+main[data-loaded] .brand-logo { height:30px; }
 main[data-loaded] .subtitle { display:none; }
 /* "Save or share": one button, a short list of ways to save underneath. */
 .export-menu { position:relative; }

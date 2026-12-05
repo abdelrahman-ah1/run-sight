@@ -10,6 +10,11 @@ import { encodeNodePool } from './nodepool';
 import { GZIP_EXT, gunzipText, gzipSupported, gzipText, isGzip } from './gzip';
 import { MAX_WATCHES, parseWatch } from './watch';
 import { Info } from './components/Info';
+
+// The public home page carries the footer line inside its server-rendered intro section (see HOME_INTRO in
+// backend/app.py), so the app only draws its own footer where that section is absent: a saved session file, or a
+// development page.
+const HAS_INTRO = typeof document !== 'undefined' && !!document.getElementById('intro');
 import { ExportMenu } from './components/ExportMenu';
 import { ExampleArt } from './components/ExampleArt';
 import { CARDS, EXAMPLES } from './examples';
@@ -301,5 +306,5 @@ export function App() {
         {notice && <p role="status" data-testid="export-notice">{notice}</p>}
       </> : undefined}/>
     </> : null}</div>
-    <footer>Trace v1.0 (Python and C++) · Local backend + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</footer></div></main>;
+    {!HAS_INTRO && <footer>RunSight v1.1 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Local backend + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</footer>}</div></main>;
 }
