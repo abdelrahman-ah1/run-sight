@@ -1,0 +1,25 @@
+name: Clean the mistaken upload
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Remove the files the mistaken upload added
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -q backend/pages/learn/[0-9]*-*.html
+          git rm -q .github/workflows/*clean*.yml
+          git commit -m "Remove the three files a mistaken upload added to main"
+          git push origin main
