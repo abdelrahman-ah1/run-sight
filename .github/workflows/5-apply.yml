@@ -1,0 +1,28 @@
+name: Apply seo-home files
+
+on:
+  push:
+    branches: [seo-home]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: seo-home
+      - name: Move the uploaded files into place
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git mv -f backend/1-app.py backend/app.py
+          git mv -f frontend/2-index.html frontend/index.html
+          git mv -f frontend/src/3-App.tsx frontend/src/App.tsx
+          git mv -f frontend/src/4-style.css frontend/src/style.css
+          git rm -q .github/workflows/*apply.yml
+          git commit -m "Homepage: put the uploaded files at their real paths"
+          git push origin seo-home
