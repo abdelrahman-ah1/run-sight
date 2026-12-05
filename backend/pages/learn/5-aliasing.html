@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python aliasing: two names, one list | RunSight</title>
+<meta name="description" content="See what aliasing looks like when two names point at the same list: two arrows into one box, and what changes when you copy instead.">
+<link rel="canonical" href="https://runsight.tech/learn/aliasing">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="RunSight">
+<meta property="og:title" content="Python aliasing: two names, one list | RunSight">
+<meta property="og:description" content="See what aliasing looks like when two names point at the same list: two arrows into one box, and what changes when you copy instead.">
+<meta property="og:url" content="https://runsight.tech/learn/aliasing">
+<meta property="og:image" content="https://runsight.tech/brand/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The RunSight logo above the line: see what your code does to memory, one line at a time.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:title" content="Python aliasing: two names, one list | RunSight">
+<meta name="twitter:description" content="See what aliasing looks like when two names point at the same list: two arrows into one box, and what changes when you copy instead.">
+<meta name="twitter:image" content="https://runsight.tech/brand/og.png">
+<meta name="twitter:image:alt" content="The RunSight logo above the line: see what your code does to memory, one line at a time.">
+<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f9">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0f12">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="/brand/runsight-icon.svg">
+<style>
+  :root { color-scheme: light dark; --text:#1f2328; --muted:#59636e; --bg:#ffffff; --line:#d1d9e0; --link:#0969da; --signal:#8a5a00; --panel:#f6f7f9; }
+  @media (prefers-color-scheme: dark) { :root { --text:#e6edf3; --muted:#9198a1; --bg:#0d0f12; --line:#2e3540; --link:#7aa8ff; --signal:#f5b544; --panel:#14171c; } }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:44rem; margin:0 auto; padding:2rem 16px 4rem; }
+  h1 { font-size:1.7rem; line-height:1.2; margin:0 0 .5rem; letter-spacing:-.02em; }
+  h2 { font-size:1.15rem; margin:2rem 0 .5rem; }
+  p { margin:.6rem 0; }
+  .lede { font-size:1.05rem; color:var(--muted); }
+  nav { margin-bottom:1.5rem; font-size:.9rem; color:var(--muted); }
+  nav a { margin-right:.9rem; }
+  a { color:var(--link); }
+  code { font-size:.9em; }
+  ul { padding-left:1.2rem; }
+  li { margin:.3rem 0; }
+  .open { display:inline-block; margin:1.5rem 0 .5rem; padding:.7rem 1.1rem; border-radius:10px; border:1px solid var(--line); background:var(--panel); text-decoration:none; font-weight:600; }
+  .note { border-left:3px solid var(--signal); padding-left:.9rem; color:var(--muted); margin:1.2rem 0; }
+  footer { margin-top:3rem; padding-top:1rem; border-top:1px solid var(--line); font-size:.9rem; color:var(--muted); }
+</style>
+
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://runsight.tech/learn/aliasing#article","headline":"Python aliasing: two names, one list | RunSight","description":"See what aliasing looks like when two names point at the same list: two arrows into one box, and what changes when you copy instead.","url":"https://runsight.tech/learn/aliasing","mainEntityOfPage":"https://runsight.tech/learn/aliasing","inLanguage":"en","image":"https://runsight.tech/brand/og.png","author":{"@type":"Person","name":"Abdelrahman Ahmed Abdelazeez","url":"https://www.linkedin.com/in/abdelrahman-a-azeez","sameAs":["https://www.linkedin.com/in/abdelrahman-a-azeez","https://github.com/abdelrahman-ah1"]},"publisher":{"@type":"Organization","name":"RunSight","url":"https://runsight.tech/","alternateName":"RunSight code visualizer","sameAs":["https://github.com/abdelrahman-ah1/run-sight"]},"datePublished":"2026-12-05","dateModified":"2026-12-06"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RunSight","item":"https://runsight.tech/"},{"@type":"ListItem","position":2,"name":"Python aliasing","item":"https://runsight.tech/learn/aliasing"}]}]}</script>
+</head>
+<body><main>
+<nav><a href="/">RunSight</a><a href="/learn/python-visualizer">Python visualizer</a><a href="/learn/cpp-visualizer">C++ visualizer</a><a href="/learn/aliasing">Aliasing</a></nav>
+<h1>Python aliasing: two names, one list</h1>
+<p class="lede">Aliasing is the moment two names point at one object. It is easy to say and easy to get wrong, and it is much easier to see: two arrows, one box.</p>
+
+<h2>What aliasing looks like</h2>
+<p>Write <code>a = [1, 2, 3]</code> and then <code>b = a</code>. Nothing was copied. The diagram shows one list box with two arrows into it, one from <code>a</code> and one from <code>b</code>. Append to <code>b</code> and the change is visible through <code>a</code> on the next step, because there is only one list.</p>
+<p>Now compare <code>c = a[:]</code> or <code>c = list(a)</code>: a second box appears, with its own arrow, and changing one no longer changes the other. The replay makes the difference obvious in a way that a sentence in a textbook does not.</p>
+
+<h2>What to watch in the recording</h2>
+<ul>
+  <li>Two arrows into one box when a name is bound to an existing object.</li>
+  <li>The crossed-out old value on the step where a list cell changes, so you see which name wrote it.</li>
+  <li>The difference between a shallow copy and a deep copy when the list holds other lists.</li>
+  <li><code>is</code> against <code>==</code>: one asks whether two names point at the same box, the other asks whether two boxes hold the same values.</li>
+</ul>
+
+<h2>Where aliasing bites</h2>
+<p>Default arguments that are lists, a list passed into a function and changed in place, and a shallow copy of a list of lists are the three places it usually surprises people. Each one is a recording you can step through: the mutation happens inside a call frame, and the arrow from the caller's name to the same box is still there when you step back out.</p>
+
+<h2>Related recordings</h2>
+<p>A shallow copy of a list of lists shows why one level of copying is not enough. Two lists of nodes shows the same idea with linked nodes instead of a list.</p>
+
+<a class="open" href="/?example=05_alias">Open this recording</a>
+<footer>RunSight records a Python or C++ program once, then replays it in the browser. <a href="/">Start on the first screen</a>.</footer>
+</main></body>
+</html>
