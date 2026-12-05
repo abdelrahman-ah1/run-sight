@@ -1,0 +1,37 @@
+name: Apply the seo-meta uploads
+
+on:
+  push:
+    branches: [seo-meta]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: seo-meta
+      - name: Put the uploaded files at their real paths
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rename() {
+            dir="$1"
+            for f in "$dir"/[0-9]*-*; do
+              [ -e "$f" ] || continue
+              n=$(basename "$f")
+              base=${n#[0-9]*-}
+              git mv -f "$f" "$dir/$base"
+            done
+          }
+          rename backend/pages/learn
+          rename backend/pages
+          rename frontend
+          rename frontend/public
+          git rm -q .github/workflows/*apply-meta*.yml
+          git commit -m "Metadata: put the uploaded pages at their real paths"
+          git push origin seo-meta
