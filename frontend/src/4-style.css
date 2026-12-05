@@ -1,0 +1,630 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: 'Inter Variable', Inter, system-ui, sans-serif; }
+/* Theme tokens ("Graphite"). Colour only ever means something:
+   --signal (amber): what runs next and what this step changed: the current line, the primary button, the timeline
+     position. --signal-ink is the same signal as text, darker in light mode so it keeps 4.5:1. --on-signal: text on it.
+   --accent (blue): references (arrows, pointer tags, links) and keyboard focus.
+   --danger: errors and breakpoints as text and outlines; --danger-fill: behind white text (a breakpoint, a badge).
+   --caution: amber outlines (warnings, unreferenced blocks); --warn: warning text.
+   --panel-line: the quiet edge of a panel; --line: separators and control borders. */
+main { --bg:#0d0f12; --panel:#14171c; --raised:#1b2027; --ink:#e8eaed; --muted:#9aa3ae; --line:#2e3540; --panel-line:#20252c;
+  --accent:#7aa8ff; --chosen:#1f2a3d; --signal:#f5b544; --signal-ink:#f5b544; --on-signal:#1a1406; --warn:#f5b544;
+  --danger:#f08ba0; --danger-fill:#c2415b; --caution:#e0a030;
+  --mono:'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Consolas, monospace; --display:'Space Grotesk Variable', 'Inter Variable', Inter, system-ui, sans-serif;
+  min-height:100vh; background:var(--bg); color:var(--ink); padding:28px; line-height:1.55; font-size:14px; }
+main[data-theme=light] { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --panel-line:#e2e6eb;
+  --accent:#2f5fd0; --chosen:#e3ebfb; --signal:#eaa422; --signal-ink:#8a5a00; --on-signal:#1a1406; --warn:#8a5a00;
+  --danger:#b4233f; --danger-fill:#b4233f; --caution:#8a5a00; }
+/* The page itself (scrollbars, native controls, overscroll) takes the theme too, not only <main>. Same colours as --bg. */
+html:has(main[data-theme=dark]) { color-scheme:dark; background:#0d0f12; }
+html:has(main[data-theme=light]) { color-scheme:light; background:#f6f7f9; }
+.app-shell { max-width:1500px; margin:auto; }
+header { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:28px; }
+h1 { font-family:var(--display); font-size:clamp(26px,3vw,40px); letter-spacing:-.025em; font-weight:600; margin:4px 0; line-height:1.1; }
+p { margin:8px 0; }
+h2 { margin:0 0 10px; font-family:var(--display); font-size:16px; font-weight:600; letter-spacing:-.005em; }
+h3 { font-size:14px; margin:0 0 8px; }
+small,.hint,.subtitle { color:var(--muted); }
+small { font-size:12px; font-weight:400; }
+h2 small,h3 small { margin-left:8px; }
+.hint { font-size:12px; overflow-wrap:anywhere; }
+.eyebrow { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); }
+/* The brand heads the page: the RunSight lockup (the light or the dark artwork, whichever the theme needs) and, in an
+   exported session, the note that says so beside it. */
+.brand { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; margin:0 0 8px; }
+.brand-logo { display:block; height:40px; width:auto; }
+.brand-note { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); }
+button,select,input { font:inherit; }
+button,select,.file-label { border:1px solid var(--line); border-radius:10px; background:var(--raised); color:var(--ink); padding:10px 14px; min-height:44px; cursor:pointer; font-size:13px; transition:border-color .12s, background-color .12s; }
+button:hover:not(:disabled),.file-label:hover { border-color:color-mix(in srgb, var(--ink) 35%, var(--line)); }
+button:disabled { opacity:.4; cursor:default; }
+button.primary { background:var(--signal); color:var(--on-signal); border-color:var(--signal); font-weight:600; }
+button.primary:hover:not(:disabled) { border-color:var(--signal); background:color-mix(in srgb, var(--signal) 88%, #fff); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.loader { display:flex; align-items:center; gap:20px; border-block:1px solid var(--line); padding:18px 0; flex-wrap:wrap; }
+.file-label { position:relative; display:inline-flex; align-items:center; font-weight:600; overflow:hidden; }
+.file-label input { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; }
+.file-label:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+.example-label { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:10px; }
+.recording-name { font-size:12px; color:var(--muted); margin:0; overflow-wrap:anywhere; display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+/* The recording's name and Save or share lead the status bar; notes about the recording (the editor differs, an export
+   finished) get a line of their own above it, only when there are any. */
+/* min-height: the same height with or without the menu button, so an exported file lays out exactly like the app. */
+.run-status .recording-name { padding-right:16px; border-right:1px solid var(--line); min-height:24px; }
+#replay { margin-top:12px; }
+.recording-bar { margin:0 0 8px; }
+.recording-bar > p { margin:4px 0 0; }
+.recording-file { font-weight:600; color:var(--ink); }
+/* With a recording open, the title shrinks to one line: the screen belongs to the replay. */
+main[data-loaded] header { margin-bottom:14px; }
+main[data-loaded] h1 { font-size:20px; letter-spacing:-.02em; }
+main[data-loaded] .brand { margin-bottom:6px; }
+main[data-loaded] .brand-logo { height:30px; }
+main[data-loaded] .subtitle { display:none; }
+/* "Save or share": one button, a short list of ways to save underneath. */
+.export-menu { position:relative; }
+/* 24px tall (the minimum target size), so the status bar it sits in does not grow and take height from the diagram. */
+.export-toggle { min-height:24px; padding:1px 10px; font-size:12px; line-height:1.4; }
+.export-options { position:absolute; z-index:30; top:calc(100% + 6px); left:0; width:min(380px, calc(100vw - 32px)); padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--raised); box-shadow:0 6px 24px rgb(0 0 0 / .3); display:grid; gap:8px; }
+.export-option { display:grid; gap:2px; }
+.export-option button { justify-self:start; min-height:36px; padding:6px 12px; font-size:13px; background:var(--panel); }
+.export-what, .export-note { font-size:12px; color:var(--muted); }
+.export-note { margin:4px 0 0; padding-top:8px; border-top:1px solid var(--line); }
+.run-status { display:flex; align-items:center; flex-wrap:wrap; gap:8px 18px; border:1px solid var(--panel-line); border-left:3px solid var(--accent); border-radius:12px; background:var(--panel); padding:12px 16px; font-size:13px; }
+.run-status small { margin-left:auto; }
+.controls { display:flex; align-items:center; flex-wrap:wrap; gap:22px; padding:20px 0; }
+.control-buttons { display:flex; gap:6px; flex-wrap:wrap; }
+.timeline { flex:1; min-width:140px; position:relative; }
+.timeline label { font-size:12px; color:var(--muted); }
+.timeline input { width:100%; accent-color:var(--signal); height:20px; margin:2px 0; }
+.speed { font-size:12px; display:flex; gap:6px; align-items:center; color:var(--muted); }
+.timeline-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.speed select { min-height:24px; padding:0 4px; font-size:12px; line-height:1.4; }
+.event-status { border:1px solid var(--panel-line); border-radius:12px; padding:12px 16px; display:flex; gap:4px 20px; flex-wrap:wrap; font-size:13px; margin-bottom:16px; }
+.event-status b { color:var(--signal-ink); }
+.panel { background:var(--panel); border:1px solid var(--panel-line); border-radius:14px; padding:18px; min-width:0; }
+.source-panel { padding-inline:0; }
+.source-panel h2 { padding-inline:18px; }
+.source { position:relative; max-height:590px; overflow:auto; font-size:13px; padding-block:8px; }
+.code-line { display:flex; min-width:max-content; padding:3px 18px 3px 0; border-left:2px solid transparent; line-height:1.65; }
+.code-line.active { background:color-mix(in srgb, var(--signal) 12%, var(--panel)); border-left-color:var(--signal); }
+.exec-arrow { flex:none; width:20px; text-align:center; color:var(--signal-ink); font-size:11px; user-select:none; }
+code,pre,dt,.scalar,.ref { font-family:var(--mono); }
+code { white-space:pre; }
+.frame,.heap-node { background:var(--raised); padding:12px; border-radius:10px; margin:10px 0; scroll-margin-top:20px; }
+.heap-node:target, .heap-node:focus { outline:2px solid var(--accent); }
+dl { margin:0; }
+.binding { display:grid; grid-template-columns:minmax(55px,.8fr) minmax(0,1fr); gap:12px; padding:5px 0; border-top:1px solid var(--line); font-size:12px; }
+dt,dd { margin:0; overflow-wrap:anywhere; min-width:0; }
+.ref { color:var(--accent); font-weight:600; text-decoration:none; }
+a.ref:hover { text-decoration:underline; }
+.warning { color:var(--warn); }
+.error { background:var(--panel); border:1px solid var(--danger); color:var(--danger); padding:18px; margin:18px 0; border-radius:12px; overflow-wrap:anywhere; }
+.empty { color:var(--muted); font-size:13px; padding:16px 0; }
+.output { margin:16px 0 10px; }
+.output-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+pre { background:var(--bg); padding:12px; border-radius:8px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; min-height:60px; }
+footer { color:var(--muted); font-size:11px; border-top:1px solid var(--line); margin-top:24px; padding-top:16px; }
+@media(max-width:600px) { main { padding:20px 14px; } header { align-items:flex-start; flex-direction:column; } .controls { gap:12px; } .timeline { flex-basis:100%; } .example-label { align-items:flex-start; flex-direction:column; } .example-label select { max-width:100%; } .loader { gap:14px; } .run-status { align-items:flex-start; flex-direction:column; } .run-status small { margin-left:0; } .control-buttons button { padding-inline:10px; } }
+@media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; animation:none!important; transition:none!important; } }
+
+/* ---- Milestone 3: structures view ---- */
+.sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; list-style:none; }
+.structures { margin-bottom:16px; min-width:0; }
+.structure-scroll { overflow:auto; padding-bottom:6px; max-width:100%; cursor:grab; touch-action:pan-x pan-y; }
+.structure-scroll svg { display:block; max-width:none; }
+.vnode { transition:transform .35s ease; }
+.node-box,.cell-box { fill:var(--raised); stroke:var(--line); stroke-width:1.25; }
+.cell-box.omitted,.cell-box.empty { stroke-dasharray:4 3; }
+.node-divider { stroke:var(--line); stroke-width:1.5; }
+.node-main,.cell-value { fill:var(--ink); font:600 15px var(--mono); }
+.node-rest { fill:var(--muted); font:10px var(--mono); }
+.node-id,.cell-index { fill:var(--muted); font:10px var(--mono); }
+.sq-mark { fill:var(--accent); font:600 10px var(--mono); }
+.adj-caption { fill:var(--muted); font:600 12px var(--mono); }
+.vertex-circle { stroke-width:2; }
+.node-null { fill:var(--muted); font-size:16px; }
+.node-dot { fill:var(--accent); }
+.arrow { fill:none; stroke:var(--accent); stroke-width:2; animation:arrow-in .35s ease both; }
+.arrowhead { fill:var(--accent); }
+.arrow.live { stroke-width:2.6; }
+.arrow.muted { stroke:var(--muted); stroke-width:1.5; opacity:.45; }
+.arrowhead-muted { fill:var(--muted); opacity:.45; }
+.tag rect { fill:var(--chosen); stroke:none; }
+.tag text { fill:var(--accent); font:500 11px var(--mono); }
+.tag path { fill:var(--accent); }
+.enter { animation:pop .4s ease both; transform-box:fill-box; transform-origin:center; }
+.changed .node-box,.changed .cell-box { animation:flash 1.1s ease-out; }
+/* Access marks: the element this step's line read or wrote. Shape, not colour: a thin ring for a read, a thick one with
+   an arrow-in for a write, dashed when the tracer only knew the line. Static under reduced motion: it is information. */
+.access-ring { fill:none; stroke:var(--signal); stroke-linejoin:round; pointer-events:none; }
+.access-ring.strong { fill:var(--signal); fill-opacity:.08; filter:drop-shadow(0 0 2px var(--signal)); }   /* the element written to: bright. A read is a plain ring. */
+.access-ring.guess { stroke-dasharray:4 3; }
+.access-in { fill:var(--signal); filter:drop-shadow(0 0 2px var(--signal)); }
+@media(prefers-reduced-motion:no-preference) { .access-ring,.access-in { animation:access-in .3s ease both; } }
+@keyframes access-in { from { opacity:0 } to { opacity:1 } }
+@keyframes pop { from { opacity:0; transform:scale(.7); } to { opacity:1; transform:scale(1); } }
+@keyframes flash { 0% { stroke:var(--signal); stroke-width:3; fill:color-mix(in srgb, var(--signal) 14%, var(--raised)); } 100% { stroke:var(--line); stroke-width:1.25; } }
+@keyframes arrow-in { from { opacity:0; } to { opacity:1; } }
+@media(max-width:600px) { .structures { padding:14px 10px; } }
+
+/* ---- Milestone 4: editor, run panel, breakpoints, watch ---- */
+.run-panel { margin-bottom:18px; }
+.run-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.backend-badge { font-size:12px; border:1px solid var(--line); border-radius:999px; padding:4px 12px; color:var(--muted); }
+.backend-badge.online { color:var(--ink); border-color:var(--line); }
+.backend-badge.online::before { content:''; display:inline-block; width:7px; height:7px; border-radius:50%; background:#7fd4c1; margin-right:7px; vertical-align:1px; }
+.backend-badge.offline { color:var(--warn); border-color:var(--warn); }
+.run-bar { display:flex; gap:18px; flex-wrap:wrap; margin:6px 0 12px; }
+.editor { display:flex; border:1px solid var(--line); border-radius:12px; background:var(--bg); height:300px; overflow:hidden; }
+.editor .gutter { margin:0; padding:12px 10px 12px 12px; min-height:0; border-radius:0; background:var(--raised); color:var(--muted); text-align:right; overflow:hidden; white-space:pre; user-select:none; font-size:13px; line-height:1.6; min-width:46px; }
+.editor textarea { flex:1; min-width:0; border:0; background:transparent; color:var(--ink); resize:none; padding:12px; font:13px/1.6 var(--mono); white-space:pre; overflow:auto; tab-size:4; }
+.editor textarea:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.stdin { margin-top:10px; font-size:12px; color:var(--muted); }
+.stdin textarea { display:block; width:100%; margin-top:6px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:8px; font:12px var(--mono); }
+.run-actions { display:flex; align-items:center; gap:8px 16px; flex-wrap:wrap; margin-top:12px; }
+.run-panel .error { margin:12px 0 0; }
+.offline-help { border:1px dashed var(--warn); border-radius:12px; padding:12px 16px; margin-top:12px; font-size:13px; }
+/* Cloudflare Turnstile's box (src/api.ts): empty unless the check needs a click, then shown in the corner. */
+.visitor-check { position:fixed; right:16px; bottom:16px; z-index:1000; }
+.mono { font-family:var(--mono); }
+.line-number { flex:none; width:46px; min-width:46px; padding:0 12px 0 14px; text-align:right; color:var(--muted); user-select:none; background:none; border:0; border-radius:0; min-height:0; font:inherit; font-size:13px; cursor:pointer; position:relative; }
+.line-number:hover { color:var(--ink); }
+.line-number.bp-on { color:var(--danger); font-weight:600; }
+.line-number.bp-on::before { content:''; position:absolute; left:4px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--danger); }
+@media(forced-colors:active) { .line-number.bp-on::before { background:CanvasText; } }
+.line-number:focus-visible { outline-offset:-3px; }
+.bp-hit { color:var(--danger); font-weight:600; }
+.watch-panel { margin-bottom:16px; }
+.watch-form { display:flex; gap:10px; flex-wrap:wrap; }
+.watch-form input { flex:1; min-width:180px; min-height:44px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:8px 12px; font-family:var(--mono); font-size:13px; }
+.watch-list { list-style:none; padding:0; margin:12px 0 0; display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:10px; }
+.watch-row { background:var(--raised); border-radius:10px; padding:10px 12px; min-width:0; }
+.watch-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.watch-name { font-family:var(--mono); font-weight:500; font-size:13px; overflow-wrap:anywhere; }
+.watch-remove,.watch-jump button { min-height:32px; padding:2px 10px; font-size:12px; }
+.watch-value { font:13px var(--mono); margin:6px 0; overflow-wrap:anywhere; min-height:20px; }
+.watch-value.muted-state { color:var(--muted); font-style:italic; }
+.watch-meta { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; }
+.watch-jump { display:flex; gap:6px; }
+.watch-changed { color:var(--signal-ink); font-weight:600; }
+@media(max-width:600px) { .editor { height:240px; } .run-bar { gap:10px; flex-direction:column; } }
+
+/* M5: diagnostics panel */
+.diagnostics ul { list-style:none; margin:8px 0; padding:0; display:grid; gap:8px; }
+.diag { border-left:4px solid var(--muted); padding:6px 12px; background:rgba(127,127,127,.08); border-radius:4px; }
+.diag.error { border-left-color:var(--danger); }
+.diag.warning { border-left-color:var(--caution); }
+.diag p { margin:4px 0 0; overflow-wrap:anywhere; }
+.diag-source, .diag-line { margin-left:10px; font-size:.85em; opacity:.8; }
+.run-status .overall { display:block; font-size:1.05em; color:var(--danger); margin-bottom:4px; }
+.run-status.warning { border-left-color:var(--caution); }
+.run-status:has(.overall) { border-left-color:var(--danger); }
+
+/* One-screen replay. On a wide, tall window the replay fills exactly one screen height: the controls stay on top,
+   source on the left (1 part), diagram and tabbed details on the right (2 parts). Every panel scrolls inside itself. */
+.replay-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:16px; align-items:stretch; }
+.col-left, .col-right { display:flex; flex-direction:column; gap:12px; min-width:0; min-height:0; }
+.sticky-bar { background:var(--bg); padding-bottom:6px; border-bottom:1px solid var(--line); margin-bottom:10px; }
+/* The step controls stay on screen while the reader scrolls to the diagram or the details. Not on a phone: there the
+   wrapped controls would cover half the screen. */
+@media(min-width:601px) { .sticky-bar { position:sticky; top:0; z-index:20; } }
+.sticky-bar .controls { padding:8px 0; }
+.sticky-bar .event-status { margin-bottom:4px; padding:8px 14px; }
+.sticky-bar .note-row { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:6px; margin:0 0 4px; }
+.sticky-bar .breakpoint-note { margin:0; }
+.note-row > .link-button { font-size:12px; }
+.col-left .output-grid { grid-template-columns:1fr 1fr; }
+.col-left .output pre { max-height:64px; min-height:0; overflow:auto; margin:0; }
+.col-left .output { padding:10px 14px; }
+.col-left .output h2 { margin:0 0 6px; }
+.tabs-panel { padding:6px 12px 8px; display:flex; flex-direction:column; min-height:0; }
+.tabs-row { display:flex; align-items:flex-start; gap:6px; margin-bottom:4px; flex:none; }
+.tabs { display:flex; gap:6px; flex-wrap:wrap; }
+.details-toggle { margin-left:auto; flex:none; min-height:30px; padding:2px 10px; font-size:.8rem; }
+.tab { border-radius:999px; padding:2px 12px; font-size:.8rem; min-height:30px; background:transparent; }
+.tab.on { background:var(--raised); color:var(--ink); border-color:color-mix(in srgb, var(--ink) 40%, var(--line)); font-weight:600; }
+.tab .badge { margin-left:6px; background:var(--danger-fill); color:#fff; border-radius:999px; padding:0 7px; font-size:11px; }
+.tabs-panel [role=tabpanel] { flex:1 1 auto; min-height:0; overflow:auto; }
+.tabs-panel [role=tabpanel] .panel { border:0; padding:4px; background:none; }
+.edit-toggle { margin-left:auto; }
+@media(min-width:900px) and (min-height:600px) {
+  .replay-root { height:calc(100vh - 16px); display:flex; flex-direction:column; min-height:0; }
+  .replay-root > .run-status { flex:none; padding:7px 14px; }   /* 7px: with its 1px border, as tall as before (see the timeline note) */
+  .replay-root > .recording-bar { flex:none; }
+  .replay-root > .sticky-bar { flex:none; }
+  .replay-grid { flex:1 1 auto; min-height:0; }
+  .col-left .source-panel { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+  .col-left .source { flex:1 1 auto; min-height:0; max-height:none; }
+  .col-left .output { flex:none; }
+  .col-right .structures { flex:1 1 68%; min-height:0; overflow:auto; margin-bottom:0; }
+  .col-right .tabs-panel { flex:1 1 30%; }
+  .col-right.closed .tabs-panel { flex:none; }
+  .col-right.closed .structures { flex:1 1 auto; }
+}
+/* Narrow or short: one column. The diagram comes right after the source (it used to come after "What this step did"
+   and the output), and the source is shorter, so the code and the picture are close together. */
+@media(max-width:899px), (max-height:599px) {
+  .replay-grid { display:flex; flex-direction:column; gap:12px; }
+  .col-left, .col-right { display:contents; }
+  .col-left .source-panel { order:1; } .col-right .structures { order:2; margin-bottom:0; } .col-left .what-changed { order:3; }
+  .col-left .output { order:4; margin:0; } .col-right .tabs-panel { order:5; }
+  .col-left .source { max-height:min(360px, 35vh); }
+  .tabs-panel [role=tabpanel] { max-height:none; }
+}
+
+/* General object cards and zoom/pan */
+.structures-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.structures-head h2 { margin:0; }
+.zoom-bar { display:flex; gap:4px; align-items:center; flex-wrap:wrap; max-width:100%; }
+.zoom-bar button { padding:2px 8px; min-width:30px; min-height:28px; font-size:.8rem; }
+.zoom-bar output { min-width:44px; text-align:center; font-size:.8rem; color:var(--muted); }
+.structure-scroll:active { cursor:grabbing; }
+.card-head { fill:var(--ink); font:600 12px var(--mono); }
+.card-label { fill:var(--muted); font:11px var(--mono); }
+.card-value { fill:var(--ink); font:11px var(--mono); }
+.card-value.note { fill:var(--muted); font-style:italic; }
+.card-box.freed { stroke:var(--danger); stroke-dasharray:4 3; }
+@media (min-width:900px) and (min-height:600px) { .col-right .structures { display:flex; flex-direction:column; } .col-right .structures .structure-scroll { flex:1 1 auto; min-height:0; } }
+/* Compact details tabs: the diagram gets the space */
+.tabs-panel [role=tabpanel] h2 { margin:0 0 4px; font-size:1rem; }
+
+/* Collapsed run panel (after a run): one compact toolbar row so the replay gets the screen */
+.run-panel.collapsed { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding:8px 14px; margin-bottom:8px; }
+.run-panel.collapsed .run-head, .run-panel.collapsed .run-bar, .run-panel.collapsed .run-actions { display:contents; }
+.run-panel.collapsed .run-head h2 { margin:0; font-size:1rem; }
+.run-panel.collapsed .run-head h2 small { display:none; }
+.run-panel.collapsed .backend-badge { order:6; margin-left:auto; padding:2px 10px; font-size:12px; }
+.run-panel.collapsed .example-label { font-size:12px; display:flex; align-items:center; gap:6px; }
+.run-panel.collapsed select, .run-panel.collapsed .run-actions button { min-height:32px; padding:3px 10px; font-size:13px; }
+.run-panel.collapsed .run-actions .hint { display:none; }
+.run-panel.collapsed > .hint { order:20; flex:1 1 auto; margin:0; font-size:12px; line-height:1.3; }
+.run-panel.collapsed > .error, .run-panel.collapsed > .offline-help { order:19; flex:1 0 100%; margin:0; }
+.run-panel.collapsed .edit-toggle { margin-left:0; order:5; }
+.run-panel.collapsed .run-actions .primary { order:4; }
+
+/* Details panel grows downward: the diagram keeps its height, the tab strip stays on screen, the contents extend below and the page scrolls to reach them */
+@media(min-width:900px) and (min-height:600px) {
+  .replay-root { --details-h:340px; --details-shown:120px; margin-bottom:calc(var(--details-h) - var(--details-shown) + 8px); }
+  .replay-root:has(.col-right.closed) { margin-bottom:0; }
+  .col-right:not(.closed) .tabs-panel { flex:none; height:var(--details-h); margin-bottom:calc(var(--details-shown) - var(--details-h)); }
+}
+
+/* Compartment records: pointer names and strips */
+.ptr-name { fill:var(--muted); font:9.5px var(--mono); }
+.ptr-strip { stroke-width:1; }
+.node-box.orphan { stroke:var(--caution); stroke-dasharray:5 3; }
+.edge-label { fill:var(--muted); font:10px var(--mono); paint-order:stroke; stroke:var(--panel); stroke-width:3px; }
+/* Visualization plan B2: the line that just ran (faint) next to the line that runs next (bright). */
+.code-line.ran { background:color-mix(in srgb, var(--ink) 4%, var(--panel)); border-left:2px dashed color-mix(in srgb, var(--muted) 60%, transparent); }
+.code-line.ran .exec-arrow { color:var(--muted); }
+.code-line.ran .exec-arrow { opacity:.7; }
+.legend-ran { opacity:.75; }
+.legend-next { color:var(--signal-ink); }
+/* Visualization plan B1: plain-words summary of the step. */
+.what-changed .wc-headline { margin:0 0 6px; font-weight:600; }
+.what-changed .wc-list { margin:0; padding-left:18px; font-size:13px; line-height:1.55; }
+.what-changed .wc-list li::marker { color:var(--signal-ink); }
+.what-changed .wc-exception, .what-changed .wc-freed, .what-changed .wc-leak { color:var(--warn); }
+.what-changed .wc-call, .what-changed .wc-return { font-weight:600; }
+/* Visualization plan A1-A3: stack frames inside the diagram, one row per variable, arrows into the objects. */
+.frame-rect { fill:var(--raised); stroke:var(--line); stroke-width:1.5; }
+.frame-box.current .frame-rect { stroke:var(--signal); stroke-width:2; }
+.frame-box.suspended { opacity:.72; }
+.frame-head { font:600 12px var(--mono); fill:var(--ink); }
+.frame-line { font:10px var(--mono); fill:var(--muted); }
+.frame-box.current .frame-line { fill:var(--signal-ink); }
+.frame-empty { font:italic 11px system-ui, sans-serif; fill:var(--muted); }
+.frame-row-bg { fill:transparent; }
+.frame-row:hover .frame-row-bg { fill:color-mix(in srgb, var(--accent) 14%, transparent); }
+.frame-name { font:12px var(--mono); fill:var(--ink); }
+.frame-val { font:12px var(--mono); fill:var(--ink); }
+.frame-val.null { fill:var(--muted); }
+.frame-row.muted .frame-name, .frame-row.muted .frame-val { fill:var(--muted); font-style:italic; }
+.frame-row.return .frame-name { fill:var(--accent); font-weight:600; }
+.frame-dot { fill:var(--accent); }
+.var-arrow { fill:none; stroke:var(--accent); stroke-width:1.6; opacity:.85; }
+.var-arrow.quiet { stroke:var(--muted); opacity:.55; }
+.var-head { fill:var(--accent); }
+.var-head.quiet { fill:var(--muted); }
+.frame-row:hover .var-arrow { stroke-width:3; opacity:1; }
+@media(prefers-reduced-motion:no-preference) {
+  .frame-row.changed-row .frame-row-bg { animation:row-flash 1.1s ease-out; }
+  .var-arrow { animation:arrow-in .35s ease both; }
+}
+@keyframes row-flash { 0% { fill:color-mix(in srgb, var(--signal) 40%, transparent); } 100% { fill:transparent; } }
+/* Visualization plan C1: index variables under array cells. */
+.index-mark path { fill:var(--warn); }
+.index-mark text { font:600 11px var(--mono); fill:var(--warn); }
+.index-mark .cell-box.past-end { fill:none; stroke:var(--warn); stroke-dasharray:4 3; opacity:.7; }
+.vnode .index-mark { transition:none; }
+/* Visualization plan C2: a box that dropped out of the step fades away where it was. */
+.ghost { pointer-events:none; }
+.ghost-box { fill:none; stroke:var(--muted); stroke-width:1.5; stroke-dasharray:5 4; }
+.ghost-label { font:11px var(--mono); fill:var(--muted); }
+@media(prefers-reduced-motion:no-preference) { .ghost { animation:ghost-out 1.4s ease-out forwards; } }
+@media(prefers-reduced-motion:reduce) { .ghost { display:none; } }
+@keyframes ghost-out { 0% { opacity:.9; } 100% { opacity:0; } }
+.step-group { display:inline-flex; gap:6px; padding-left:8px; border-left:1px solid var(--line); }
+/* Previous and Next are the main actions; the debugger steps and breakpoint jumps are quieter. */
+.step-main { display:inline-flex; gap:6px; flex-wrap:wrap; }
+.control-buttons .icon { fill:currentColor; flex:none; vertical-align:-2px; }
+.control-buttons button { display:inline-flex; align-items:center; gap:6px; }
+.icon-button { padding-inline:12px; }
+.step-big { font-weight:600; padding-inline:18px; }
+.step-group button { background:transparent; }
+.step-count { display:none; }
+@media(max-width:600px) {
+  .step-main { position:fixed; z-index:40; left:0; right:0; bottom:0; flex-wrap:nowrap; justify-content:center; align-items:center; gap:6px;
+    padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); box-shadow:0 -4px 16px rgb(0 0 0 / .25); }
+  .step-main button { padding-inline:10px; }
+  .step-main .step-big { flex:1 1 0; justify-content:center; padding-inline:8px; }
+  .step-main .play-button .btn-label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  .step-count { display:block; flex:none; min-width:3.2em; text-align:center; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  main[data-loaded] { padding-bottom:84px; }
+}
+.header-buttons { display:flex; gap:8px; flex-wrap:wrap; }
+/* Visualization plan D4: simple view. Hides IDs, addresses and side notes; the data and the arrows stay. */
+main[data-detail=simple] .node-id,
+main[data-detail=simple] .breakpoint-note,
+main[data-detail=simple] .run-status small,
+main[data-detail=simple] #replay .panel h2 small,
+main[data-detail=simple] #replay .structures-head small,
+main[data-detail=simple] .load-stats,
+main[data-detail=simple] .replay-root ~ .hint,
+main[data-detail=simple] .structures > .hint,
+main[data-detail=simple] .frame-line { display:none; }
+/* Visualization plan D2: calls, returns and exceptions marked under the timeline; click one to jump there. */
+.timeline-marks { position:absolute; left:8px; right:8px; bottom:-6px; height:10px; pointer-events:none; }
+.timeline-marks .tl-mark { position:absolute; top:0; width:3px; height:10px; min-height:0; min-width:0; padding:0; margin:0; border:0; border-radius:2px; line-height:0; box-shadow:none; transform:translateX(-50%); cursor:pointer; pointer-events:auto; }
+.timeline-marks .tl-mark.call { background:var(--accent); }
+.timeline-marks .tl-mark.return { background:var(--muted); height:6px; top:4px; }
+.timeline-marks .tl-mark.exception { background:var(--warn); width:5px; }
+.tl-mark:hover, .tl-mark:focus-visible { outline:2px solid var(--ink); outline-offset:1px; }
+/* Visualization plan C3: a re-pointed arrow glides to its new target instead of jumping (browsers that animate SVG paths). */
+@media(prefers-reduced-motion:no-preference) { .arrow, .var-arrow { transition:d .35s ease; } }
+/* Visualization plan D3: prediction mode. */
+.predict h2 { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.predict-toggle { margin-left:auto; min-height:32px; padding:4px 10px; font-size:12px; }
+.predict-score { margin:0 0 4px; font-size:12px; color:var(--muted); }
+.predict-q { margin:0 0 8px; font-weight:600; }
+.predict-options { display:grid; gap:6px; }
+.predict-options button { text-align:left; min-height:36px; padding:6px 10px; font-family:var(--mono); }
+.predict-options button.right { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 22%, var(--raised)); }
+.predict-options button.wrong { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 18%, var(--raised)); }
+.predict-options button:disabled { opacity:1; cursor:default; }
+.predict-result { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:8px 0 0; }
+.predict-result.right { color:var(--accent); }
+.predict-result.wrong { color:var(--warn); }
+.predict-result button { min-height:32px; padding:4px 12px; }
+/* Toggle buttons (Simple view, Variables, Predict) show when they are on; their label stays the same. */
+button[aria-pressed=true]:not(.line-number) { background:var(--chosen); border-color:color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.muted { color:var(--muted); }
+/* UI step 1: keyboard shortcuts. */
+.link-button { min-height:0; padding:0 2px; border:0; background:none; color:var(--accent); text-decoration:underline; font-size:inherit; cursor:pointer; }
+.shortcuts { border:1px solid var(--line); border-radius:12px; background:var(--raised); padding:10px 14px; margin:4px 0 8px; font-size:13px; }
+.shortcuts dl { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:4px 18px; margin:0 0 6px; }
+.shortcuts dl div { display:flex; gap:10px; align-items:baseline; }
+.shortcuts dt { flex:none; min-width:110px; }
+.shortcuts dd { margin:0; color:var(--muted); }
+kbd { font:12px var(--mono); border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:1px 5px; background:var(--panel); }
+/* UI step 2: ⓘ explanations, hidden until asked for. */
+.info { position:relative; display:inline-block; vertical-align:middle; }
+.info-button { min-height:0; width:18px; height:18px; padding:0; border-radius:50%; font:italic 600 11px Georgia, serif; line-height:16px; text-align:center; color:var(--muted); background:transparent; border:1px solid var(--line); }
+.info-button[aria-expanded=true], .info-button:hover { color:var(--accent); border-color:var(--accent); }
+.info-pop { position:absolute; z-index:30; left:0; top:24px; width:min(320px, calc(100vw - 16px)); box-sizing:border-box; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:var(--raised); color:var(--ink); font:400 12.5px/1.5 'Inter Variable', Inter, system-ui, sans-serif; text-transform:none; letter-spacing:0; box-shadow:0 6px 24px rgb(0 0 0 / .3); white-space:normal; }
+h2 .info { margin-left:6px; }
+/* UI step 3: example cards on the first screen, now above the editor while nothing is open. Each card: a small drawing
+   of its idea (ExampleArt.tsx), the title, one line, and the language at the bottom. */
+.welcome { margin:0 0 28px; }
+.welcome-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px 16px; border-bottom:1px solid var(--panel-line); padding-bottom:12px; margin-bottom:16px; }
+.welcome-head h2 { font-size:20px; margin:0; letter-spacing:-.01em; }
+.welcome-head p { margin:0; color:var(--muted); font-size:13px; max-width:560px; }
+.welcome > .hint { margin-top:14px; }
+.example-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
+.example-card { display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:6px; padding:18px; min-height:168px; border-radius:16px; background:var(--panel); border-color:var(--panel-line); }
+.example-card b { font-size:15px; font-weight:600; color:var(--ink); margin-top:8px; }
+.example-card .card-what { color:var(--muted); font-size:13px; line-height:1.5; }
+.example-card:hover:not(:disabled) { border-color:color-mix(in srgb, var(--ink) 30%, var(--line)); background:color-mix(in srgb, var(--ink) 3%, var(--panel)); }
+.card-lang { margin-top:auto; padding-top:8px; font:500 11px var(--mono); color:var(--muted); }
+.example-art { display:block; overflow:visible; }
+.example-art * { fill:none; stroke-width:1.5; }
+.example-art .art-ink { stroke:var(--ink); }
+.example-art .art-ref { stroke:var(--accent); }
+.example-art .art-sig { stroke:var(--signal); }
+.example-art .art-dim { stroke:var(--line); }
+.example-art .art-bad { stroke:var(--danger); }
+.example-art .thick { stroke-width:5; stroke-linecap:round; }
+.example-art .dashed { stroke-dasharray:3 3; }
+.example-art .art-ref-fill { fill:var(--accent); stroke:none; opacity:.35; }
+.example-art .art-ref-fill.strong { opacity:.6; }
+.example-art circle.art-ref-fill { opacity:1; }
+.example-art .art-sig-fill { fill:var(--signal); stroke:none; }
+.example-art .art-dim-fill { fill:var(--line); stroke:none; }
+main:not([data-loaded]) header { margin-bottom:36px; }
+main:not([data-loaded]) h1 { font-size:clamp(30px,4vw,52px); max-width:760px; }
+main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height:1.6; }
+.code-line.linked { background:color-mix(in srgb, var(--warn) 16%, var(--panel)); box-shadow:inset 3px 0 0 var(--warn); }
+/* UI step 5: the previous value, crossed out, for one step. */
+.old-val, .cell-old { text-decoration:line-through; fill:var(--muted); opacity:.85; }
+.cell-old { font:10px var(--mono); }
+.old-val { font-size:11px; }
+
+/* Recursion tree (CallTree.tsx): boxes laid out once per run; the stack is highlighted, repeats dashed. Inside the
+   details panel the tree's scroll area takes all the height left; elsewhere (phones) it stops at 460px. */
+.calltree { display:flex; flex-direction:column; }
+.tabs-panel [role=tabpanel] > .calltree { height:100%; }
+.calltree-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.calltree-head button { min-height:32px; padding:4px 12px; }
+.calltree-head button[aria-pressed=true] { border-color:var(--accent); background:var(--chosen); }
+.calltree-scroll { flex:1 1 auto; min-height:120px; max-height:460px; overflow:auto; margin-top:6px; border:1px solid var(--panel-line); border-radius:12px; background:var(--bg); }
+@media(min-width:1100px) and (min-height:600px) { .tabs-panel [role=tabpanel] .calltree-scroll { max-height:none; } }
+.calltree-scroll svg { display:block; }
+.calltree-now { font-size:12px; color:var(--muted); margin:4px 0 0; }
+.ct-edge { stroke:var(--line); stroke-width:1.5; fill:none; }
+.ct-edge.active,.ct-edge.current { stroke:var(--signal); stroke-width:2; }
+.ct-edge.future { stroke-dasharray:3 4; opacity:.45; }
+.ct-node { cursor:pointer; }
+.ct-node rect { fill:var(--raised); stroke:var(--line); stroke-width:1.5; }
+.ct-node.repeat rect { stroke-dasharray:5 4; stroke:var(--warn); }
+.ct-node.active rect { stroke:var(--signal); stroke-width:1.75; }
+.ct-node.current rect { fill:color-mix(in srgb, var(--signal) 14%, var(--raised)); stroke:var(--signal); stroke-width:2.5; }
+.ct-node.future { opacity:.35; }
+.ct-node:focus-visible rect { stroke:var(--accent); stroke-width:3; }
+.ct-node:focus { outline:none; }
+.ct-call { font:600 12px var(--mono); fill:var(--ink); }
+.ct-result { font:11px var(--mono); fill:var(--muted); }
+.ct-node.current .ct-result,.ct-node.active .ct-result { fill:var(--ink); }
+
+/* Counts in the source (Source.tsx): times a line ran before this step, with a heat bar scaled to the busiest line. */
+.counts-toggle { min-height:30px; padding:2px 10px; font-size:12px; margin-left:8px; vertical-align:middle; }
+.counts-toggle[aria-pressed=true] { border-color:var(--accent); background:var(--chosen); }
+.line-count { flex:none; align-self:stretch; display:flex; align-items:center; justify-content:flex-end; width:46px; margin:2px 10px 2px 0; padding-right:6px;
+  font-family:var(--mono); font-size:12px; color:var(--muted); border-radius:4px;
+  background:linear-gradient(to right, color-mix(in srgb, var(--warn) 38%, transparent) var(--heat), transparent var(--heat)); }
+.code-line.active .line-count { color:var(--ink); }
+
+/* Cost tab (Cost.tsx). */
+.cost-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.cost-head button { min-height:32px; padding:4px 12px; }
+.cost-head button[aria-pressed=true] { border-color:var(--accent); background:var(--chosen); }
+.cost-stats { font-size:13px; margin:4px 0; }
+.cost-sofar { color:var(--muted); font-size:12px; }
+.cost-note { font-size:13px; border-left:3px solid var(--warn); padding:4px 10px; margin:6px 0; background:color-mix(in srgb, var(--warn) 10%, transparent); }
+.cost-warn { font-size:12px; color:var(--warn); margin:4px 0; }
+.cost-table { border-collapse:collapse; font-size:12px; margin:8px 0; width:100%; }
+.cost-table th,.cost-table td { text-align:right; padding:3px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+.cost-table th:first-child,.cost-table thead th:first-child { text-align:left; font-family:var(--mono); font-weight:600; }
+.cost-table thead th { color:var(--muted); font-weight:500; }
+.cost h3 { font-size:13px; margin:10px 0 4px; }
+.cost-hot { margin:0; padding-left:20px; font-size:12px; }
+.cost-hot li { margin:2px 0; }
+.cost-hot-n { font:600 12px var(--mono); }
+.cost-hot-line { color:var(--muted); }
+.cost-hot code { font-size:12px; }
+
+/* Growth estimate (Growth.tsx), at the bottom of the Cost tab. The estimate reads as a headline; the chart is one
+   series (measured, blue dots joined by a line) and the fitted curve (dashed, quiet), on a log scale once the counts
+   span more than a hundredfold. */
+.growth { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
+.growth h3 { font-size:13px; margin:0 0 6px; }
+.growth-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.growth-controls select { max-width:100%; min-height:34px; padding:4px 8px; }
+.growth-controls button { min-height:34px; padding:4px 12px; }
+.growth-metric { display:inline-flex; gap:4px; }
+.growth-warn,.growth-msg,.growth-detail { font-size:12px; color:var(--muted); margin:6px 0; }
+.growth-verdict { margin:12px 0 8px; }
+.growth-verdict p { margin:2px 0; font-size:13px; }
+.growth-verdict .growth-eyebrow { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); margin:0; }
+.growth-verdict .growth-model { font:600 26px/1.15 var(--display); letter-spacing:-.02em; margin:2px 0 4px; }
+.growth-chart { display:block; width:100%; max-width:480px; height:auto; margin:8px 0; }
+.growth-chart .grid { stroke:var(--panel-line); stroke-width:1; }
+.growth-chart .tick { font:11px var(--mono); fill:var(--muted); }
+.growth-chart .fit { fill:none; stroke:var(--muted); stroke-width:2; stroke-dasharray:5 5; }
+.growth-chart .series { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
+.growth-chart circle { fill:var(--accent); stroke:var(--panel); stroke-width:2; }
+.growth-table-wrap { max-height:220px; overflow:auto; }
+.start-line input { width:5.5em; min-height:44px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font-family:var(--mono); font-size:13px; }
+.run-panel.collapsed .start-line input { min-height:32px; }
+.run-panel.collapsed select[aria-label="Example program"] { max-width:170px; }
+.run-panel.collapsed .start-line .info { display:none; }
+
+/* Graphite: the replay. The diagram sits on a faint dot grid; the timeline thumb is the amber "you are here";
+   the step count reads as a heading; "What this step did" leads with its sentence, under a small label. */
+.structure-scroll { border-radius:12px; background-color:color-mix(in srgb, var(--bg) 55%, var(--panel));
+  background-image:radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.4px); background-size:20px 20px; }
+.timeline-head label[for=step] { font:600 15px var(--display); color:var(--ink); letter-spacing:-.005em; }
+/* 20px tall, as before the restyle: the diagram below must keep exactly its old height, or a scene near the panel's
+   height starts fitting (and rescaling) in engines whose fonts measure a little larger. */
+.timeline input[type=range] { -webkit-appearance:none; appearance:none; background:transparent; height:20px; }
+.timeline input[type=range]::-webkit-slider-runnable-track { height:2px; border-radius:2px; background:var(--line); }
+.timeline input[type=range]::-moz-range-track { height:2px; border-radius:2px; background:var(--line); }
+.timeline input[type=range]::-moz-range-progress { height:2px; border-radius:2px; background:var(--signal); }
+.timeline input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:18px; height:18px; margin-top:-8px; border-radius:50%; background:var(--signal); border:0;
+  box-shadow:0 0 0 4px color-mix(in srgb, var(--signal) 22%, transparent); }
+.timeline input[type=range]::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:var(--signal); border:0; box-shadow:0 0 0 4px color-mix(in srgb, var(--signal) 22%, transparent); }
+.timeline input[type=range]:focus-visible { outline:none; }
+.timeline input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.timeline input[type=range]:focus-visible::-moz-range-thumb { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+.what-changed h2 { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin-bottom:8px; }
+.what-changed .wc-headline { font-size:15px; font-weight:500; line-height:1.5; }
+.sticky-bar { border-bottom-color:var(--panel-line); }
+.output h2 { font-size:14px; }
+@media(forced-colors:active) { .timeline input[type=range] { appearance:auto; -webkit-appearance:auto; } }
+.growth-verdict .growth-model::first-letter { text-transform:uppercase; }
+
+/* Graphite, wide screens (1600px and up, tall enough for the one-screen replay): the designed layout. Three columns,
+   source | diagram | details, so Watch, the call stack and the other tabs sit beside the diagram at full height instead
+   of under it; and the step controls form one bar along the bottom. In the DOM the controls still come first, so the
+   keyboard reaches them first; only their place on screen moves. With details hidden, the tab strip drops under the
+   diagram and the diagram widens into the freed column. Below 1600px the compact layout above applies unchanged. */
+@media(min-width:1600px) and (min-height:700px) {
+  .replay-root { margin-bottom:0; }
+  main[data-loaded] .app-shell { max-width:1840px; }   /* three columns: use the width a wide screen has */
+  .replay-root > .sticky-bar { order:10; position:static; margin:12px 0 0; padding:10px 0 0; border-bottom:0; border-top:1px solid var(--panel-line); }
+  .replay-root > .sticky-bar { display:flex; flex-direction:column; }
+  .replay-root > .sticky-bar .event-status { order:-1; margin:0 0 2px; }   /* what this step is, then the buttons that move it */
+  .replay-grid { grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(340px,.95fr); grid-template-rows:minmax(0,1fr); }
+  .col-right { display:contents; }
+  .col-left { grid-column:1; grid-row:1 / -1; }
+  .col-right .structures { grid-column:2; grid-row:1; }
+  .col-right:not(.closed) .tabs-panel { grid-column:3; grid-row:1; height:auto; margin-bottom:0; min-height:0; }
+  .replay-grid:has(.col-right.closed) { grid-template-columns:minmax(0,1fr) minmax(0,2fr); grid-template-rows:minmax(0,1fr) auto; }
+  .col-right.closed .tabs-panel { grid-column:2; grid-row:2; }
+  .col-right:not(.closed) .tabs-panel .tabs-row { flex-wrap:wrap; }
+}
+
+/* Graphite: Findings (Diagnostics.tsx). One card per finding: kind and source on top, the message as its title, the
+   lines it names quoted from the program (made, freed, used after free), and a button to the step on that line. */
+.diagnostics ul { gap:12px; }
+.diag, .diag.error, .diag.warning { list-style:none; margin:0; padding:14px 16px; color:var(--ink); border:1px solid var(--panel-line); border-left:3px solid var(--muted);
+  border-radius:12px; background:color-mix(in srgb, var(--ink) 3%, transparent); overflow-wrap:anywhere; }
+.diag.error { border-left-color:var(--danger); }
+.diag.warning { border-left-color:var(--caution); }
+.diag-head { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; font-size:12px; }
+.diag-head b { display:inline-flex; align-items:center; gap:6px; }
+.diag.error .diag-head b { color:var(--danger); }
+.diag.warning .diag-head b { color:var(--warn); }
+.diag-icon { fill:none; stroke:currentColor; stroke-width:1.5; }
+.diag-source, .diag-line { margin-left:0; color:var(--muted); font-size:12px; opacity:1; }
+.diag > p { margin:8px 0 4px; font-size:15px; font-weight:500; line-height:1.45; }
+.diag-lines { list-style:none; margin:10px 0 4px; padding:0; display:grid; gap:2px; }
+.diag-at { display:flex; align-items:center; gap:12px; padding:6px 10px; border-radius:8px; font-size:13px; }
+.diag-at code { font-family:var(--mono); white-space:pre-wrap; }
+.diag-n { flex:none; width:2.2em; text-align:right; font-family:var(--mono); color:var(--muted); }
+.diag-what { margin-left:auto; flex:none; font-size:11px; color:var(--muted); }
+.diag-at.made { background:color-mix(in srgb, var(--accent) 9%, transparent); } .diag-at.made .diag-what, .diag-at.made .diag-n { color:var(--accent); }
+.diag-at.freed { background:color-mix(in srgb, var(--signal) 10%, transparent); } .diag-at.freed .diag-what, .diag-at.freed .diag-n { color:var(--signal-ink); }
+.diag-at.used-after-free, .diag-at.here { background:color-mix(in srgb, var(--danger) 10%, transparent); box-shadow:inset 2px 0 0 var(--danger); }
+.diag-at.used-after-free .diag-what, .diag-at.used-after-free .diag-n, .diag-at.here .diag-what, .diag-at.here .diag-n { color:var(--danger); }
+.diag-go { min-height:36px; padding:4px 12px; font-size:13px; margin-top:8px; }
+
+/* Graphite: the call tree. A legend for its three marks, the same dot-grid canvas as the diagram, and repeated calls
+   dashed in a quiet grey: amber is kept for the call running now and the calls on the stack. */
+.calltree-tools { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.calltree-legend { margin:0; display:flex; flex-wrap:wrap; gap:4px 14px; font-size:12px; color:var(--muted); }
+.calltree-legend span::before { content:''; display:inline-block; margin-right:6px; }
+.calltree-legend .lg-now::before { width:11px; height:11px; vertical-align:-1px; border-radius:3px; border:1.5px solid var(--signal); background:color-mix(in srgb, var(--signal) 16%, transparent); }
+.calltree-legend .lg-stack::before { width:14px; height:2px; vertical-align:3px; background:var(--signal); }
+.calltree-legend .lg-repeat::before { width:11px; height:11px; vertical-align:-1px; border-radius:3px; border:1.5px dashed var(--muted); }
+.ct-node.repeat rect { stroke:var(--muted); }
+.ct-node.repeat.active rect, .ct-node.repeat.current rect { stroke:var(--signal); }   /* running now wins over "again" */
+.calltree-scroll { background-color:color-mix(in srgb, var(--bg) 55%, var(--panel));
+  background-image:radial-gradient(color-mix(in srgb, var(--ink) 9%, transparent) 1px, transparent 1.4px); background-size:20px 20px; }
+
+/* Graphite: Write code. On a wide screen the settings, input and Run form a column beside the editor; the language,
+   limits and Start at line stack in it, and Run fills its width. The line Start at line names is flagged in the margin. */
+.gutter-mark { color:var(--signal-ink); font-weight:600; }
+.gutter-mark::before { content:'⚑ '; }
+@media(min-width:1100px) {
+  .run-panel:not(.collapsed) { display:grid; grid-template-columns:minmax(0,1fr) 300px; column-gap:22px; align-items:start; }
+  .run-panel:not(.collapsed) > * { grid-column:1 / -1; }
+  .run-panel:not(.collapsed) > .editor { grid-column:1; grid-row:2 / span 3; height:auto; min-height:340px; align-self:stretch; margin:0; }
+  .run-panel:not(.collapsed) > .run-bar { grid-column:2; grid-row:2; flex-direction:column; flex-wrap:nowrap; gap:12px; margin:0; }
+  .run-panel:not(.collapsed) > .run-bar .example-label { justify-content:space-between; }
+  .run-panel:not(.collapsed) > .run-bar select { width:170px; }
+  .run-panel:not(.collapsed) > .stdin { grid-column:2; grid-row:3; margin-top:14px; }
+  .run-panel:not(.collapsed) > .run-actions { grid-column:2; grid-row:4; margin-top:14px; align-self:end; }
+  .run-panel:not(.collapsed) > .run-actions .primary { flex:1 1 100%; min-height:52px; font-size:15px; }
+  .run-panel:not(.collapsed) > .run-head { margin-bottom:12px; }
+}
