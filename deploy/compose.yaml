@@ -14,6 +14,7 @@ x-app: &app
     CODEVIZ_PAUSE_FILE: /run/codeviz/pause
   volumes:
     - /var/lib/codeviz/control:/run/codeviz:ro       # the overload switch (deploy/pause.sh)
+    - builds:/tmp/codeviz-builds-10001                # the C++ builds and their precompiled headers (see the volume at the end)
   read_only: true
   tmpfs:
     - /tmp:size=2g,exec                               # each run's folder, and the C++ builds
@@ -75,3 +76,12 @@ networks:
     ipam:
       config:
         - subnet: 172.30.89.0/24
+
+# The C++ build cache (cpp_trace.build_cache_dir): one folder per program compiled, and the precompiled <bits/stdc++.h>
+# per kind of build. Without it they sit on the tmpfs above and a restart (a deploy, an OOM kill, a reboot) throws them
+# away, so the first visitor whose program includes <bits/stdc++.h> builds a 113 MB precompiled header inside their own
+# run: 11-20 s on this server, and on a slow one long enough to hit the 20 s compile timeout. Both copies share it; the
+# code locks each build, so they can run at the same time. The 24 h sweep (CODEVIZ_BUILD_CACHE_HOURS) still applies to
+# the sources kept there, as the privacy page promises.
+volumes:
+  builds:
