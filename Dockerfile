@@ -38,6 +38,10 @@ COPY backend/ backend/
 COPY fixtures/ fixtures/
 COPY frontend/programs/ frontend/programs/
 COPY --from=frontend /app/frontend/dist frontend/dist
+# The build cache and its precompiled headers live on a named volume (deploy/compose.yaml) so a restart keeps them.
+# Docker fills a new empty volume from this folder, ownership included; without it the volume belongs to root and the app,
+# which runs as codeviz, cannot write there, so it quietly builds in each run's own folder with no cache and no header.
+RUN mkdir -p /tmp/codeviz-builds-10001 && chown codeviz:codeviz /tmp/codeviz-builds-10001
 USER codeviz
 ENV CODEVIZ_PUBLIC=1 CODEVIZ_SANDBOX=on PYTHONDONTWRITEBYTECODE=1
 EXPOSE 8000
