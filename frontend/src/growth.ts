@@ -57,17 +57,30 @@ export function findSizeLiterals(source: string, language: 'python' | 'cpp'): Si
 
 export const withSize = (source: string, at: SizeLiteral, n: number) => source.slice(0, at.start) + String(n) + source.slice(at.end);
 
+// Does the program read its input? Then the growth estimate can run the entire main at each size and hand it that size on
+// stdin, instead of replacing a number in the code. A comment or a string that mentions input() counts too: this only
+// picks the default scope, and the reader can switch it.
+export function readsInput(source: string, language: 'python' | 'cpp'): boolean {
+  return language === 'cpp'
+    ? /\bcin\b|\bscanf\s*\(|\bgetline\s*\(|\bfgets\s*\(|\bgetchar\s*\(/.test(source)
+    : /\binput\s*\(|\bsys\.stdin\b/.test(source);
+}
+
 // Sizes to try, smallest first. The runner stops early (a failure, a slow run, the time budget), so the list is long.
 export const SIZES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 256, 320, 384, 512,
   640, 768, 1024, 1280, 1536, 2048, 2560, 3072, 4096, 5120, 6144, 8192, 10240, 12288, 16384, 24576, 32768, 49152, 65536];
 
 // ---------------------------------------------------------------- the fit
 export interface Point { n: number; work: number }
-export type ModelId = 'constant' | 'log n' | 'n' | 'n log n' | 'n²' | 'n³' | 'exponential';
-export interface Fit { model: ModelId; a: number; b: number; base?: number; error: number; predict: (n: number) => number }
+export type ModelId = 'constant' | 'log n' | '√n' | 'n' | 'n log n' | 'n²' | 'n³' | 'exponential' | 'n!';
+export interface Fit {
+  model: ModelId; a: number; b: number; base?: number; error: number; predict: (n: number) => number;
+  logPredict?: (n: number) => number;   // ln of the predicted work, for a curve that outgrows a double (n!)
+}
 export interface Growth {
   ranking: Fit[];               // best first
   best: Fit;
+  weak: Fit[];                  // curves whose own term never carries most of the work at these sizes: tried, not named
   close?: Fit;                  // a second curve that fits almost as well: the sizes run cannot tell them apart
   doubling?: { from: number; to: number; ratio: number };   // the largest n -> 2n pair that was run
   exponent?: number;            // measured slope of log(work) against log(n) over the sizes judged: "about n^1.5"
@@ -80,9 +93,16 @@ export interface Growth {
 export const POOR_FIT = 0.15;
 
 const log2 = (n: number) => Math.log2(Math.max(1, n));
-const SHAPES: Record<Exclude<ModelId, 'exponential'>, (n: number) => number> = {
-  constant: () => 1, 'log n': log2, n: (n) => n, 'n log n': (n) => n * log2(n), 'n²': (n) => n * n, 'n³': (n) => n * n * n,
+const SHAPES: Record<Exclude<ModelId, 'exponential' | 'n!'>, (n: number) => number> = {
+  constant: () => 1, 'log n': log2, '√n': Math.sqrt, n: (n) => n, 'n log n': (n) => n * log2(n), 'n²': (n) => n * n, 'n³': (n) => n * n * n,
 };
+// ln(n!): summed exactly for small n, then Stirling's series. n! passes what a double can hold at n = 171, so the
+// factorial curve is fitted and judged in logarithms from end to end.
+function lnFactorial(n: number): number {
+  if (n <= 1) return 0;
+  if (n < 16) { let s = 0; for (let k = 2; k <= n; k++) s += Math.log(k); return s; }
+  return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n) - 1 / (360 * n ** 3);
+}
 
 // Least squares for work = a + b * x (b must be positive: the work grows with this shape).
 function line(xs: number[], ys: number[]): { a: number; b: number } | null {
@@ -105,20 +125,24 @@ function solve3(rows: number[][], ys: number[]): number[] | null {
 }
 
 // Root-mean-square distance in logarithms: a curve is judged by how far off it is in proportion, so a miss of 10% counts
-// the same at every size, and a curve that predicts no work or less (possible with the offset a) is ruled out.
-const logError = (pts: Point[], f: (n: number) => number) =>
-  Math.sqrt(pts.reduce((s, p) => { const q = f(p.n); return s + (q > 0 ? (Math.log(q) - Math.log(Math.max(1, p.work))) ** 2 : 100); }, 0) / pts.length);
+// the same at every size, and a curve that predicts no work or less (possible with the offset a) is ruled out. A curve
+// fitted in logarithms (n!) hands in its own ln(work), which is also the only way to score one that overflows.
+const logError = (pts: Point[], f: (n: number) => number, logF?: (n: number) => number) =>
+  Math.sqrt(pts.reduce((s, p) => {
+    const q = logF ? logF(p.n) : f(p.n) > 0 ? Math.log(f(p.n)) : NaN;
+    return s + (Number.isFinite(q) ? (q - Math.log(Math.max(1, p.work))) ** 2 : 100);
+  }, 0) / pts.length);
 
 export function fitGrowth(points: readonly Point[]): Growth {
   const all = points.filter((p) => p.n >= 1 && p.work >= 0).sort((x, y) => x.n - y.n);
   // Growth is about large inputs: with six sizes or more, the smallest third (where fixed start-up work dominates) is
   // left out of the fit and the scoring.
   const pts = all.length >= 6 ? all.slice(Math.floor(all.length / 3)) : all;
-  const fits: Fit[] = [];
+  const fits: Fit[] = [], weak: Fit[] = [];
   const ys = pts.map((p) => p.work);
   const mean = ys.reduce((s, y) => s + y, 0) / Math.max(1, ys.length);
   fits.push({ model: 'constant', a: mean, b: 0, error: logError(pts, () => mean), predict: () => mean });
-  for (const model of ['log n', 'n'] as const) {
+  for (const model of ['log n', '√n', 'n'] as const) {
     const shape = SHAPES[model], ab = line(pts.map((p) => shape(p.n)), ys);
     if (!ab) continue;
     const predict = (n: number) => ab.a + ab.b * shape(n);
@@ -136,8 +160,9 @@ export function fitGrowth(points: readonly Point[]): Growth {
     if (three && three[1] >= 0 && three[2] > 0) [a, b, c] = three;
     else { const ab = line(pts.map((p) => shape(p.n)), ys); if (!ab) continue; [a, b, c] = [ab.a, 0, ab.b]; }
     const predict = (n: number) => a + b * n + c * shape(n);
-    if (c * shape(nMax) < 0.75 * predict(nMax)) continue;
-    fits.push({ model, a, b: c, error: logError(pts, predict), predict });
+    const fit: Fit = { model, a, b: c, error: logError(pts, predict), predict };
+    if (c * shape(nMax) < 0.75 * predict(nMax)) { weak.push(fit); continue; }
+    fits.push(fit);
   }
   // Exponential: base and scale both from the straight line ln(work) = ln(scale) + n·ln(base) over the larger half of
   // the sizes. Fitting the scale on raw values instead let the largest size outweigh all others (fib at n = 32 is ~14
@@ -153,6 +178,20 @@ export function fitGrowth(points: readonly Point[]): Growth {
       fits.push({ model: 'exponential', a: 0, b: scale, base, error: logError(pts, predict), predict });
     }
   }
+  // Factorial: work = scale · n^m · n!, fitted in logarithms because n! passes what a double holds at n = 171. The
+  // power of n is there because a program that tries every permutation does a few steps per permutation, so its work is
+  // n·n! rather than n!; any fixed power of n leaves the class factorial, and without that term real permutation counts
+  // were off by 17% and no named curve fitted them.
+  const pos = pts.filter((p) => p.work > 0);
+  if (pos.length >= 3) {
+    const xs = pos.map((p) => Math.log(p.n)), ys2 = pos.map((p) => Math.log(p.work) - lnFactorial(p.n));
+    const mx = xs.reduce((s, x) => s + x, 0) / xs.length, my = ys2.reduce((s, y) => s + y, 0) / ys2.length;
+    const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0), sxy = xs.reduce((s, x, k) => s + (x - mx) * (ys2[k] - my), 0);
+    const m = sxx > 0 ? sxy / sxx : 0, c = my - m * mx;
+    const logPredict = (n: number) => c + lnFactorial(n) + m * Math.log(Math.max(1, n));
+    const predict = (n: number) => Math.exp(logPredict(n));
+    fits.push({ model: 'n!', a: c, b: m, error: logError(pts, predict, logPredict), predict, logPredict });
+  }
   fits.sort((x, y) => x.error - y.error);
   // Flat work is constant whatever a curve with a tiny slope claims.
   if (ys.length && Math.max(...ys) <= Math.min(...ys) * 1.1) fits.sort((x, y) => Number(y.model === 'constant') - Number(x.model === 'constant'));
@@ -164,18 +203,19 @@ export function fitGrowth(points: readonly Point[]): Growth {
   const positive = pts.filter((p) => p.work > 0 && p.n > 1);
   const slope = positive.length >= 2 ? line(positive.map((p) => Math.log(p.n)), positive.map((p) => Math.log(p.work))) : null;
   const ns = all.map((p) => p.n);
-  return { ranking: fits, best, close, doubling, exponent: slope?.b, enough: new Set(ns).size >= 4,
+  return { ranking: fits, best, weak, close, doubling, exponent: slope?.b, enough: new Set(ns).size >= 4,
     narrow: ns.length > 0 && Math.max(...ns) < 8 * Math.min(...ns), poor: best.error > POOR_FIT };
 }
 
+// The main classes, in the order a course lists them: what the estimate tries, and the ladder the Cost tab shows.
+export const MAIN_CLASSES: ModelId[] = ['constant', 'log n', '√n', 'n', 'n log n', 'n²', 'n³', 'exponential', 'n!'];
+
+const NAMES: Record<ModelId, string> = {
+  constant: 'constant', 'log n': 'log n', '√n': '√n (square root)', n: 'n (linear)', 'n log n': 'n log n',
+  'n²': 'n² (quadratic)', 'n³': 'n³ (cubic)', exponential: 'exponential', 'n!': 'n! (factorial)',
+};
+
+export const modelLabel = (m: ModelId) => NAMES[m];
 export function modelName(f: Fit): string {
-  switch (f.model) {
-    case 'constant': return 'constant';
-    case 'log n': return 'log n';
-    case 'n': return 'n (linear)';
-    case 'n log n': return 'n log n';
-    case 'n²': return 'n² (quadratic)';
-    case 'n³': return 'n³ (cubic)';
-    case 'exponential': return `exponential (about ${f.base!.toFixed(2)}ⁿ)`;
-  }
+  return f.model === 'exponential' ? `exponential (about ${f.base!.toFixed(2)}ⁿ)` : NAMES[f.model];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSizeLiterals, fitGrowth, modelName, withSize } from '../src/growth';
+import { findSizeLiterals, fitGrowth, modelName, readsInput, withSize } from '../src/growth';
 
 describe('finding the input size in the source', () => {
   it('Python: the argument of a top-level call comes first; strings and comments are skipped', () => {
@@ -42,6 +42,36 @@ describe('fitting the growth curve (exact counts from known algorithms)', () => 
     expect(fitGrowth(pts((n) => 30 * n + n * n / 50, sizes)).best.model).toBe('n');    // the n² term never dominates here
   });
   it('three nested loops are cubic', () => { expect(fitGrowth(pts((n) => n * n * n + n)).best.model).toBe('n³'); });
+  it('a loop that stops at the square root is √n, not linear', () => {
+    const g = fitGrowth(pts((n) => 3 * Math.ceil(Math.sqrt(n)) + 6));
+    expect(g.best.model).toBe('√n');
+    expect(g.poor).toBe(false);
+    expect(modelName(g.best)).toBe('√n (square root)');
+  });
+  it('a program that tries every permutation is factorial, not exponential', () => {
+    const fact = (n: number) => { let f = 1; for (let k = 2; k <= n; k++) f *= k; return f; };
+    const g = fitGrowth(pts((n) => fact(n) + 3 * n, [1, 2, 3, 4, 5, 6, 7, 8]));
+    expect(g.best.model).toBe('n!');
+    expect(g.poor).toBe(false);
+    expect(modelName(g.best)).toBe('n! (factorial)');
+    expect(g.ranking.find((f) => f.model === 'exponential')!.error).toBeGreaterThan(0.5);
+    // Judged in logarithms: 400! is past the largest double, and the error is still a real number.
+    expect(g.best.predict(400)).toBe(Infinity);
+    expect(Number.isFinite(g.best.logPredict!(400))).toBe(true);
+  });
+  it('the factorial curve does not take exponential, cubic or n^2.5 work', () => {
+    const calls = [1, 1]; for (let k = 2; k <= 24; k++) calls.push(calls[k - 1] + calls[k - 2] + 1);
+    for (const f of [(n: number) => calls[n], (n: number) => n ** 3 + n, (n: number) => n ** 2.5]) {
+      expect(fitGrowth(pts(f)).best.model).not.toBe('n!');
+    }
+  });
+  it('n! is judged in logarithms: a size where it would overflow is scored, not skipped', () => {
+    const g = fitGrowth(pts((n) => n * n, [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 256, 320, 384]));
+    const fact = g.ranking.find((f) => f.model === 'n!')!;
+    expect(Number.isFinite(fact.error)).toBe(true);
+    expect(Number.isFinite(fact.logPredict!(384))).toBe(true);
+    expect(g.best.model).toBe('n²');
+  });
   it('naive Fibonacci is exponential with base about 1.62, not 2', () => {
     const calls = [1, 1]; for (let k = 2; k <= 24; k++) calls.push(calls[k - 1] + calls[k - 2] + 1);
     const g = fitGrowth(pts((n) => calls[n], [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24]));
@@ -85,5 +115,18 @@ describe('exponential fits at any measured size', () => {
     expect(g.poor).toBe(false);
     expect(g.best.model).toBe('exponential');
     expect(g.best.base).toBeCloseTo(1.618, 2);
+  });
+});
+
+describe('the scope the size is applied to', () => {
+  it('a program that reads its input can be measured whole', () => {
+    expect(readsInput('n = int(input())\nprint(n)\n', 'python')).toBe(true);
+    expect(readsInput('import sys\nn = int(sys.stdin.readline())\n', 'python')).toBe(true);
+    expect(readsInput('#include <cstdio>\nint main() { int n; scanf("%d", &n); return n; }\n', 'cpp')).toBe(true);
+    expect(readsInput('#include <iostream>\nint main() { int n; std::cin >> n; }\n', 'cpp')).toBe(true);
+  });
+  it('a program with its size written in has no input to give', () => {
+    expect(readsInput('n = 6\nfor i in range(n):\n    print(i)\n', 'python')).toBe(false);
+    expect(readsInput('int main() { int n = 40; return n; }', 'cpp')).toBe(false);
   });
 });

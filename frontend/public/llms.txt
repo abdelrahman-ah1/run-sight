@@ -14,7 +14,7 @@ RunSight is a replay debugger for learning: the program runs once on a server un
 - Source with a marker on the line that runs next, and a list of what the step changed.
 - Structure diagrams: stack frames, variables, heap objects, and arrows for references, so two names sharing one object show two arrows into one box.
 - Grids for 2D arrays, index markers for integer variables used as indexes, fading ghosts for objects that just dropped out, and crossed-out previous values.
-- Call tree, per-line run counts, a cost summary, and measured growth curves (n, n log n, n^2, n^3, log n, constant, exponential).
+- Call tree, per-line run counts, a cost summary, and measured growth curves (constant, log n, sqrt n, n, n log n, n^2, n^3, exponential, n!).
 - Breakpoints, step over and step out, a timeline of calls, returns and exceptions, watch expressions, and predict-the-next-step practice.
 - Findings: crashes, memory errors from AddressSanitizer on C++, and the limit that ended a run.
 

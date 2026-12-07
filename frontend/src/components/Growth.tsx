@@ -3,13 +3,15 @@
 // curve (growth.ts). The verdict is an estimate from the sizes actually run, and says so.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../types';
-import { SIZES, findSizeLiterals, fitGrowth, modelName, withSize } from '../growth';
+import { MAIN_CLASSES, SIZES, findSizeLiterals, fitGrowth, modelLabel, modelName, readsInput, withSize } from '../growth';
 import type { Fit } from '../growth';
 import { errorText, isHosted, noteHealth, postRun, VisitorCheckError } from '../api';
 import { Info } from './Info';
 
 interface Run { n: number; status: string; lines: number | null; calls: number | null; ms: number; error?: string }
 type Metric = 'lines' | 'calls';
+// What the size is applied to: the whole program (each run gets the size as its input), or one number in the code.
+type Scope = 'main' | 'literal';
 const MAX_RUNS = 24, SLOW_RUN_MS = 2500, BUDGET_MS = 30000;
 // 1,000 · 10k · 2.5M · 1B: short labels, a decimal only when it says something (1M, not 1.0M).
 const short = (x: number) => (Number.isInteger(x) || x >= 10 ? String(Math.round(x)) : x.toFixed(1));
@@ -18,11 +20,15 @@ const fmt = (v: number) => (v >= 1e9 ? `${short(v / 1e9)}B` : v >= 1e6 ? `${shor
 export function Growth({ trace }: { trace: Trace }) {
   const language = /g\+\+|gcc|clang|c\+\+/i.test(trace.runtime.implementation) ? 'cpp' : 'python';
   const candidates = useMemo(() => findSizeLiterals(trace.source, language), [trace.source, language]);
+  const takesInput = useMemo(() => readsInput(trace.source, language), [trace.source, language]);
   const [pick, setPick] = useState(0), [runs, setRuns] = useState<Run[]>([]), [running, setRunning] = useState(false);
+  // A program that reads its input is measured whole, the way it is meant to be run; one that has the size written into
+  // it can only be measured by replacing that number.
+  const [scope, setScope] = useState<Scope>(takesInput ? 'main' : 'literal');
   const [note, setNote] = useState(''), [metric, setMetric] = useState<Metric>('lines'), [logPick, setLogPick] = useState<boolean | null>(null);
   const [backend, setBackend] = useState<'checking' | 'online' | 'offline' | 'no-cpp'>('checking');
   const stopped = useRef(false), inFlight = useRef<AbortController | null>(null);
-  useEffect(() => { setPick(0); setRuns([]); setNote(''); setLogPick(null); stopped.current = true; inFlight.current?.abort(); }, [trace]);
+  useEffect(() => { setPick(0); setRuns([]); setNote(''); setLogPick(null); setScope(takesInput ? 'main' : 'literal'); stopped.current = true; inFlight.current?.abort(); }, [trace, takesInput]);
   useEffect(() => {
     let live = true;
     fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
@@ -33,7 +39,7 @@ export function Growth({ trace }: { trace: Trace }) {
 
   async function measure() {
     const at = candidates[pick];
-    if (!at) return;
+    if (scope === 'literal' && !at) return;
     stopped.current = false; setRunning(true); setRuns([]); setNote('');
     const started = performance.now(), done: Run[] = [];
     try {
@@ -45,7 +51,9 @@ export function Growth({ trace }: { trace: Trace }) {
         for (;;) {   // another run in progress (HTTP 429): wait a moment and try again, within the budget
           // Stop aborts this request too: the backend then ends the program at once (it watches for the browser leaving).
           inFlight.current = new AbortController();
-          res = await postRun('/api/count', { source: withSize(trace.source, at, n), language, timeout: 5 }, inFlight.current.signal);
+          res = await postRun('/api/count', scope === 'main'
+            ? { source: trace.source, language, timeout: 5, stdin: `${n}\n` }      // the whole program, run at that input
+            : { source: withSize(trace.source, at!, n), language, timeout: 5 }, inFlight.current.signal);
           if (res.status !== 429 || stopped.current || performance.now() - started > BUDGET_MS) break;
           await new Promise((r) => setTimeout(r, 400));
         }
@@ -76,28 +84,35 @@ export function Growth({ trace }: { trace: Trace }) {
   const log = logPick ?? (values.length > 1 && Math.max(...values) / Math.max(1, Math.min(...values)) > 100);
 
   return <div className="growth" data-testid="growth">
-    <h3>How the work grows <Info label="About the growth estimate">Runs this program again with the chosen number replaced by 1, 2, 3, 4,
-      6, 8 and so on, counting the lines run and the calls at each size without recording steps (much faster, and not limited to
-      2,000 steps). It stops at the first failure, at a run longer than 2.5 s, after 24 sizes or 30 s. The curve that fits the
-      larger sizes best is an estimate from the sizes run, not a proof.</Info></h3>
+    <h3>How the work grows <Info label="About the growth estimate">Measures the whole program at growing input sizes: either the
+      entire main, each run given the size as its input, or one number in the code replaced by 1, 2, 3, 4, 6, 8 and so on. It counts
+      the lines run and the calls at each size without recording steps (much faster, and not limited to
+      2,000 steps). It stops at the first failure, at a run longer than 2.5 s, after 24 sizes or 30 s. Every main class is
+      tried, constant, log n, √n, n, n log n, n², n³, exponential and n!, and the one that fits the larger sizes best is an
+      estimate from the sizes run, not a proof.</Info></h3>
     {backend === 'offline' ? <p className="growth-msg" data-testid="growth-offline">Needs the local backend: start it and open this recording from the app.</p>
       : backend === 'no-cpp' ? <p className="growth-msg" data-testid="growth-nocpp">Counting C++ needs g++ and gcov on the backend's PATH (gcov comes with g++).</p>
-      : !candidates.length ? <p className="growth-msg" data-testid="growth-nosize">No whole number in this program to vary. Put the input size in the code as a number, for example <code>fib(20)</code>.</p>
       : <>
         <div className="growth-controls">
-          <label className="example-label">Input size<select aria-label="Input size" value={pick} disabled={running} onChange={(e) => { setPick(Number(e.target.value)); setRuns([]); setNote(''); }}>
-            {candidates.slice(0, 12).map((c, k) => <option key={c.start} value={k}>{`line ${c.line}: ${c.value} in ${c.context.slice(0, 40)}`}</option>)}</select></label>
+          <label className="example-label">Scope<select aria-label="Scope" value={scope} disabled={running} onChange={(e) => { setScope(e.target.value as Scope); setRuns([]); setNote(''); }}>
+            <option value="main">Entire main (the whole program)</option>
+            <option value="literal">A number in the code</option></select></label>
+          {scope === 'literal' && candidates.length > 0 && <label className="example-label">Input size<select aria-label="Input size" value={pick} disabled={running} onChange={(e) => { setPick(Number(e.target.value)); setRuns([]); setNote(''); }}>
+            {candidates.slice(0, 12).map((c, k) => <option key={c.start} value={k}>{`line ${c.line}: ${c.value} in ${c.context.slice(0, 40)}`}</option>)}</select></label>}
           {running ? <button type="button" onClick={() => { stopped.current = true; inFlight.current?.abort(); }}>Stop</button>
-            : <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online'} onClick={() => void measure()}>Measure growth</button>}
+            : <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online' || (scope === 'main' ? !takesInput : !candidates.length)} onClick={() => void measure()}>Measure growth</button>}
           {ok.length > 0 && <div className="growth-metric" role="group" aria-label="Measure">
             {(['lines', 'calls'] as const).map((m) => <button type="button" key={m} aria-pressed={metric === m} onClick={() => setMetric(m)}>{m === 'lines' ? 'Lines run' : 'Calls'}</button>)}</div>}
           {ok.length >= 2 && <button type="button" aria-pressed={log} data-testid="growth-log" onClick={() => setLogPick(!log)}>Log scale</button>}
         </div>
+        {scope === 'main' && !takesInput && <p className="growth-msg" data-testid="growth-noinput">This program reads no input, so the whole program does the same work at every size. Read the size from input, for example <code>n = int(input())</code>, or pick a number in the code.</p>}
+        {scope === 'literal' && !candidates.length && <p className="growth-msg" data-testid="growth-nosize">No whole number in this program to vary. Read the size from input and measure the entire main, or write it in the code as a number, for example <code>fib(20)</code>.</p>}
         <p className="growth-warn">Runs this program again at each size, up to {MAX_RUNS} times{language === 'cpp' ? ', each compiled and run natively' : ''}. Use it only on programs that are safe to rerun.</p>
         {running && <p className="growth-msg" role="status" data-testid="growth-progress">Running… {runs.length} size{runs.length === 1 ? '' : 's'} so far{runs.length ? `, last n = ${runs[runs.length - 1].n}` : ''}.</p>}
         {note && <p className="growth-msg" data-testid="growth-note">{note}</p>}
         {growth && !running && <Verdict growth={growth} word={word} sizes={ok.map((r) => r.n)}/>}
         {growth && ok.length >= 2 && <Chart points={ok.map((r) => ({ n: r.n, work: r[metric] as number }))} fit={growth.enough && !growth.poor ? growth.best : null} word={word} log={log}/>}
+        {growth && growth.enough && <Classes growth={growth} sizes={ok.map((r) => r.n)} word={word}/>}
         {runs.length > 0 && <div className="growth-table-wrap"><table className="cost-table" data-testid="growth-table">
           <thead><tr><th scope="col">n</th><th scope="col">Lines run</th><th scope="col">Calls</th><th scope="col">Time</th><th scope="col">Result</th></tr></thead>
           <tbody>{runs.map((r) => <tr key={r.n}><th scope="row">{r.n}</th><td>{r.lines === null ? '' : r.lines.toLocaleString()}</td>
@@ -117,11 +132,36 @@ function Verdict({ growth, word, sizes }: { growth: NonNullable<ReturnType<typeo
       ? <><p className="growth-model">No simple curve</p><p>Measured over the larger sizes, the {word} grow {exp}.</p></>
       : <><p className="growth-model">{modelName(growth.best)}</p><p>The {word} grow like {modelName(growth.best)}{growth.close ? <> (or {modelName(growth.close)}: the sizes run cannot tell them apart)</> : null}.</p></>}
     <p className="growth-detail">
-      {growth.best.model === 'exponential' && !growth.poor
+      {!growth.poor && growth.best.model === 'exponential'
         ? `Each +1 to n multiplies the ${word} by about ×${growth.best.base!.toFixed(2)}. `
-        : growth.doubling ? `Doubling n from ${growth.doubling.from} to ${growth.doubling.to} multiplied the ${word} by ×${growth.doubling.ratio.toFixed(1)}. ` : ''}
+        : !growth.poor && growth.best.model === 'n!'
+          ? `Each +1 to n multiplies the ${word} by the new n: ×2 at n = 2, ×3 at n = 3, and so on. `
+          : growth.doubling ? `Doubling n from ${growth.doubling.from} to ${growth.doubling.to} multiplied the ${word} by ×${growth.doubling.ratio.toFixed(1)}. ` : ''}
       Estimate {span}{growth.narrow ? '; the sizes are close together, so treat it as rough' : ''}.</p>
   </div>;
+}
+
+// Every main class the estimate tries, in the order a course lists them, each with the count it predicts at the largest
+// size run and how far that count is from the measured one. The closest is the verdict above; the rest is what it was
+// judged against, so a reader can see what was ruled out and by how much.
+const MAX_SHOWN = 1e12;   // a predicted count past a trillion says nothing a reader can use
+function Classes({ growth, sizes, word }: { growth: NonNullable<ReturnType<typeof fitGrowth>>; sizes: number[]; word: string }) {
+  const maxN = Math.max(...sizes), by = new Map([...growth.ranking, ...growth.weak].map((f) => [f.model, f]));
+  const weak = new Set(growth.weak.map((f) => f.model));
+  const off = (e: number) => { const p = (Math.exp(Math.min(e, 7)) - 1) * 100; return p >= 1000 ? 'over 1,000%' : p >= 10 ? `${Math.round(p)}%` : `${p.toFixed(1)}%`; };
+  const at = (f: Fit) => { const v = Math.round(f.predict(maxN)); return Number.isFinite(v) && v <= MAX_SHOWN ? fmt(v) : '—'; };
+  return <table className="cost-table growth-classes" data-testid="growth-classes">
+    <caption>Every main class tried, against the {word} measured at n = {maxN}. Off by is the average miss in proportion;
+      a dash is a count past a thousand billion. A class whose own term never carries most of the work at these sizes is
+      marked, not named.</caption>
+    <thead><tr><th scope="col">Class</th><th scope="col">Predicts at n = {maxN}</th><th scope="col">Off by</th><th scope="col"><span className="sr-only">Closest</span></th></tr></thead>
+    <tbody>{MAIN_CLASSES.map((m) => {
+      const f = by.get(m);
+      if (!f) return <tr key={m}><th scope="row">{modelLabel(m)}</th><td>—</td><td>—</td><td>does not fit</td></tr>;
+      if (weak.has(m)) return <tr key={m}><th scope="row">{modelLabel(m)}</th><td>—</td><td>—</td><td>too little of the work</td></tr>;
+      return <tr key={m}><th scope="row">{modelName(f)}</th><td>{at(f)}</td><td>{off(f.error)}</td><td>{f === growth.best ? 'closest' : ''}</td></tr>;
+    })}</tbody>
+  </table>;
 }
 
 function Chart({ points, fit, word, log }: { points: { n: number; work: number }[]; fit: Fit | null; word: string; log: boolean }) {
