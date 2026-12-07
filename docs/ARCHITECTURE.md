@@ -187,9 +187,10 @@ All of these are pure functions of the recording (and the source text), with uni
 - `cost.ts`: what one run cost: how many times each line ran (a `line` event counts once its line has run, so the line
   about to run is not counted yet), and per function its calls, how many had different arguments, its deepest recursion
   and the lines run inside it. It describes one input, not growth.
-- `growth.ts`: the growth estimate. It finds which number in the source is the input size, and fits the work measured at
-  several sizes (counting runs, section 5) to constant, log n, n, n log n, n², n³ and a measured exponential, judged on the
-  larger sizes in logarithms; a near tie, a narrow range of sizes and a poor fit are each reported as such.
+- `growth.ts`: the growth estimate. It applies the size to the whole program (the size goes in on stdin) or to a number
+  in the source, and fits the work measured at several sizes (counting runs, section 5) to every main class, constant,
+  log n, √n, n, n log n, n², n³, a measured exponential and n!, judged on the larger sizes in logarithms; a near tie, a
+  narrow range of sizes and a poor fit are each reported as such.
 - `predict.ts`: "predict, then reveal" questions generated deterministically, so everyone sees the same question at the
   same step.
 
