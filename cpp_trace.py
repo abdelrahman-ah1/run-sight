@@ -603,7 +603,10 @@ def warm_precompiled_headers():
     gdb, gpp = find_tools()
     if gpp and not NATIVE_WINDOWS:
         for kind in BUILD_FLAGS:
-            precompiled_stdcxx(gpp, kind, child_env())
+            try:
+                precompiled_stdcxx(gpp, kind, child_env())
+            except Exception as exc:      # one kind failing must not stop the others, or leave the server with none of them
+                print("precompiled header for %s failed: %s: %s" % (kind, type(exc).__name__, exc), file=sys.stderr)
 
 
 def build(gpp, source, kind, env, scratch, cancel=None):
@@ -613,7 +616,9 @@ def build(gpp, source, kind, env, scratch, cancel=None):
     "code": exit status, "timed_out": bool, "log": compiler output, "cached": bool}. Without a cache folder (or when it
     cannot be used) the build happens in `scratch`, the run's own folder, exactly as before."""
     flags = [*STD_FLAGS, *BUILD_FLAGS[kind]]
-    pch = precompiled_stdcxx(gpp, kind, env, cancel) if STDCXX.search(source) else None
+    # Every run of every visitor shares one precompiled header, so this request's cancel is not passed to it: a browser
+    # that gives up would otherwise throw away a build of 10-20 s that the next visitor needs as well, and pay it again.
+    pch = precompiled_stdcxx(gpp, kind, env) if STDCXX.search(source) else None
     if pch is not None:
         flags = [*STD_FLAGS, "-include", str(pch / "stdc++.h"), *BUILD_FLAGS[kind]]   # before prelude.h: a precompiled header must come first
     cache = build_cache_dir()
