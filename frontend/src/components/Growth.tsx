@@ -100,7 +100,13 @@ export function Growth({ trace }: { trace: Trace }) {
           {scope === 'literal' && candidates.length > 0 && <label className="example-label">Input size<select aria-label="Input size" value={pick} disabled={running} onChange={(e) => { setPick(Number(e.target.value)); setRuns([]); setNote(''); }}>
             {candidates.slice(0, 12).map((c, k) => <option key={c.start} value={k}>{`line ${c.line}: ${c.value} in ${c.context.slice(0, 40)}`}</option>)}</select></label>}
           {running ? <button type="button" onClick={() => { stopped.current = true; inFlight.current?.abort(); }}>Stop</button>
-            : <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online' || (scope === 'main' ? !takesInput : !candidates.length)} onClick={() => void measure()}>Measure growth</button>}
+            : <>
+              <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online' || (scope === 'main' ? !takesInput : !candidates.length)} onClick={() => void measure()}>Measure growth</button>
+              {backend === 'online' && (scope === 'main' ? !takesInput : !candidates.length) &&
+                <span className="growth-blocked" data-testid="growth-blocked">{scope === 'main'
+                  ? 'Nothing to vary: this program reads no input'
+                  : 'Nothing to vary: no whole number in the code'}</span>}
+            </>}
           {ok.length > 0 && <div className="growth-metric" role="group" aria-label="Measure">
             {(['lines', 'calls'] as const).map((m) => <button type="button" key={m} aria-pressed={metric === m} onClick={() => setMetric(m)}>{m === 'lines' ? 'Lines run' : 'Calls'}</button>)}</div>}
           {ok.length >= 2 && <button type="button" aria-pressed={log} data-testid="growth-log" onClick={() => setLogPick(!log)}>Log scale</button>}

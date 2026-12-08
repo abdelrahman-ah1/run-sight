@@ -48,6 +48,7 @@ import sandbox  # noqa: E402
 import trace_pool  # noqa: E402
 from backend.run_cache import KEPT_STATUSES, RunCache, pack, status_of, unstable  # noqa: E402
 from backend import ops  # noqa: E402
+from backend.complexity import analyze as analyze_complexity  # noqa: E402
 
 # Where the example programs live. Each .py file is one example.
 EXAMPLE_DIRS = [ROOT / "fixtures", ROOT / "frontend" / "programs", ROOT / "backend" / "examples"]
@@ -792,6 +793,29 @@ async def count_run(req: CountRequest, request: Request):
 
     return await answer(request, cache_key("count", req.language, req.source, req.stdin, req.timeout, req.max_lines), run,
                         "count", req.language)
+
+
+class ComplexityRequest(BaseModel):
+    # The source only: reading a syntax tree runs nothing, so this needs no sandbox, no slot and no timeout.
+    source: str = Field(max_length=65536)
+    language: Literal["python", "cpp"] = "python"
+
+
+@app.post("/api/complexity")
+def complexity(req: ComplexityRequest, request: Request):
+    """The time complexity of a program, read from its source (backend/complexity.py).
+
+    This is the other half of the growth estimate: that one measures by rerunning at growing sizes, this one reads the
+    loops and the recursion. Python only for now; C++ comes back as "no fixed class" with the reason, and the measured
+    growth estimate still works there."""
+    if PUBLIC and TURNSTILE and getattr(request.state, "visitor", None) is None:
+        return fail(403, "visitor_check", "This browser has not passed the visitor check yet. Reload the page, then try again.")
+    if req.language != "python":
+        return JSONResponse({"known": False, "class": None, "size": None, "entry": "program", "lines": [],
+                             "refused": {"line": 0, "reason": "Reading the complexity out of C++ source is not available yet. "
+                                                              "The measured growth below still works for C++."}},
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(analyze_complexity(req.source), headers={"Cache-Control": "no-store"})
 
 
 class VisitorRequest(BaseModel):

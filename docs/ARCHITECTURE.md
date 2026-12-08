@@ -134,6 +134,13 @@ keeps no state between requests.
   as a `--coverage` build run natively and read with the matching `gcov`. Only totals per line and per function come
   back. This is the one feature that runs a program many times on purpose, once per input size, which the interface
   says next to the button.
+- **Reading the complexity from the code** (`POST /api/complexity`, `backend/complexity.py`). The other half of the
+  growth estimate, and the only part that runs nothing: the syntax tree gives each loop's bound in terms of the input
+  size, nesting multiplies, a recursive call contributes the depth its argument walks (`n-1` linear, `n/2` log, two
+  calls exponential, a call inside a loop over the size factorial), and every statement gets the class of the lines it
+  is made of. A bound it cannot express in terms of the size (a loop that runs until a stack is empty, recursion that
+  does not move towards its base case) refuses the whole answer with the line, because a wrong class teaches the wrong
+  thing. Python only for now; C++ answers that it cannot tell.
 
 ## 6. The viewer: `frontend/src`
 
@@ -187,6 +194,9 @@ All of these are pure functions of the recording (and the source text), with uni
 - `cost.ts`: what one run cost: how many times each line ran (a `line` event counts once its line has run, so the line
   about to run is not counted yet), and per function its calls, how many had different arguments, its deepest recursion
   and the lines run inside it. It describes one input, not growth.
+- `complexity.ts`: what the backend read out of the code (`POST /api/complexity`), ranked on the same ladder as the
+  fitted classes, and held against the counts of the recording: a line the code says runs n² times must not have run
+  less than one it says runs n times, so the section can say "the recording agrees" instead of asserting a class alone.
 - `growth.ts`: the growth estimate. It applies the size to the whole program (the size goes in on stdin) or to a number
   in the source, and fits the work measured at several sizes (counting runs, section 5) to every main class, constant,
   log n, √n, n, n log n, n², n³, a measured exponential and n!, judged on the larger sizes in logarithms; a near tie, a
@@ -198,7 +208,7 @@ All of these are pure functions of the recording (and the source text), with uni
 
 `App.tsx` loads recordings and owns the editor draft, breakpoints and watches. `Replay.tsx` lays out one recording:
 `Source.tsx`, `Controls.tsx`, `WhatChanged.tsx`, the diagram `Structures.tsx` (with the call stack drawn inside it by
-`Frames.tsx`), and the tabs `Memory.tsx` (heap and call stack), `CallTree.tsx`, `Cost.tsx` (with `Growth.tsx`), `Watch.tsx`,
+`Frames.tsx`), and the tabs `Memory.tsx` (heap and call stack), `CallTree.tsx`, `Cost.tsx` (with `ComplexityPanel.tsx` and `Growth.tsx`), `Watch.tsx`,
 `Predict.tsx` and `Diagnostics.tsx`.
 
 ### 6.6 Exporting a session: `session.ts`, `session-template.ts`
