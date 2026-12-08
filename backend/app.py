@@ -49,6 +49,7 @@ import trace_pool  # noqa: E402
 from backend.run_cache import KEPT_STATUSES, RunCache, pack, status_of, unstable  # noqa: E402
 from backend import ops  # noqa: E402
 from backend.complexity import analyze as analyze_complexity  # noqa: E402
+from backend.cpp_complexity import analyze as analyze_cpp_complexity  # noqa: E402
 
 # Where the example programs live. Each .py file is one example.
 EXAMPLE_DIRS = [ROOT / "fixtures", ROOT / "frontend" / "programs", ROOT / "backend" / "examples"]
@@ -806,16 +807,12 @@ def complexity(req: ComplexityRequest, request: Request):
     """The time complexity of a program, read from its source (backend/complexity.py).
 
     This is the other half of the growth estimate: that one measures by rerunning at growing sizes, this one reads the
-    loops and the recursion. Python only for now; C++ comes back as "no fixed class" with the reason, and the measured
-    growth estimate still works there."""
+    loops and the recursion: backend/complexity.py for Python, backend/cpp_complexity.py for C++. Either one answers
+    "no fixed class" with the reason when it meets something it cannot read."""
     if PUBLIC and TURNSTILE and getattr(request.state, "visitor", None) is None:
         return fail(403, "visitor_check", "This browser has not passed the visitor check yet. Reload the page, then try again.")
-    if req.language != "python":
-        return JSONResponse({"known": False, "class": None, "size": None, "entry": "program", "lines": [],
-                             "refused": {"line": 0, "reason": "Reading the complexity out of C++ source is not available yet. "
-                                                              "The measured growth below still works for C++."}},
-                            headers={"Cache-Control": "no-store"})
-    return JSONResponse(analyze_complexity(req.source), headers={"Cache-Control": "no-store"})
+    reader = analyze_cpp_complexity if req.language == "cpp" else analyze_complexity
+    return JSONResponse(reader(req.source), headers={"Cache-Control": "no-store"})
 
 
 class VisitorRequest(BaseModel):

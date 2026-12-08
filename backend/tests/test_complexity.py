@@ -190,14 +190,147 @@ class Endpoint(unittest.TestCase):
         self.assertEqual(r.json()["class"], "n²")
         self.assertEqual(r.headers.get("cache-control"), "no-store")
 
-    def test_cpp_says_it_cannot_tell_yet(self):
-        r = self.post({"source": "#include <iostream>\nint main() { return 0; }\n", "language": "cpp"})
+    def test_cpp_source_comes_back_as_a_class(self):
+        source = ("#include <cstdio>\n#include <set>\nint main() {\n  int n;\n  scanf(\"%d\", &n);\n"
+                  "  std::set<int> s;\n  for (int i = 0; i < n; i++) s.insert(i);\n  return 0;\n}\n")
+        r = self.post({"source": source, "language": "cpp"})
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertFalse(body["known"])
-        self.assertIn("C++", body["refused"]["reason"])
-        self.assertEqual(body["lines"], [])
+        self.assertTrue(body["known"], body)
+        self.assertEqual(body["class"], "n log n")
+        self.assertEqual(r.headers.get("cache-control"), "no-store")
+
+    def test_a_cpp_program_with_no_input_is_constant(self):
+        r = self.post({"source": "#include <iostream>\nint main() { return 0; }\n", "language": "cpp"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["class"], "constant")
 
     def test_the_language_defaults_to_python(self):
         r = self.post({"source": SINGLE})
         self.assertEqual(r.json()["class"], "n")
+
+
+class KnownOperationCosts(unittest.TestCase):
+    """A library call is charged what the table says, not one unit of work, and a call the table does not know is
+    refused with its line instead of being charged a guess (backend/costs.py)."""
+
+    def test_a_set_insert_inside_a_loop_costs_the_loop(self):
+        r = analyze("""n = int(input())
+seen = set()
+for x in range(n):
+    seen.add(x)
+print(len(seen))
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n')
+        self.assertIn('add() on a set', next(l for l in r['lines'] if l['line'] == 4)['why'])
+
+    def test_sorting_costs_n_log_n(self):
+        r = analyze("""n = int(input())
+data = list(range(n))
+first = sorted(data)[0]
+print(first)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n log n')
+        self.assertIn('sorted()', next(l for l in r['lines'] if l['line'] == 3)['why'])
+
+    def test_sorting_inside_a_loop_multiplies_with_the_loop(self):
+        r = analyze("""n = int(input())
+data = list(range(n))
+total = 0
+for i in range(n):
+    total += sorted(data)[0]
+print(total)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n² log n')
+
+    def test_an_operation_the_table_does_not_know_is_refused_not_guessed(self):
+        r = analyze("""n = int(input())
+seen = make_index()
+for i in range(n):
+    seen.put(i)
+print(seen)
+""")
+        self.assertFalse(r['known'])
+        self.assertIsNone(r['class'])
+        self.assertEqual(r['refused']['line'], 2)          # the first call the table does not know
+        self.assertIn('is not in the table', r['refused']['reason'])
+
+    def test_a_method_the_table_does_not_know_is_refused_at_its_line(self):
+        r = analyze("""n = int(input())
+seen = set()
+for i in range(n):
+    seen.update_with(i)
+print(seen)
+""")
+        self.assertFalse(r['known'])
+        self.assertEqual(r['refused']['line'], 4)
+        self.assertIn('is not in the table', r['refused']['reason'])
+
+    def test_a_type_dependent_method_on_a_name_of_unknown_type_says_so(self):
+        r = analyze("""def add_all(items, n):
+    for i in range(n):
+        items.insert(0, i)
+    return items
+
+print(add_all([1, 2], 3))
+""")
+        self.assertFalse(r['known'])
+        self.assertEqual(r['refused']['line'], 3)
+        self.assertIn('does not say what', r['refused']['reason'])
+
+    def test_a_call_inside_a_statement_is_charged_its_own_cost(self):
+        r = analyze("""n = int(input())
+data = list(range(n))
+total = 0
+for i in range(n):
+    total += sum(data)
+print(total)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n²')
+
+
+class MembershipCosts(unittest.TestCase):
+    """`v in x` scans a list and hashes into a set, when the code shows which x is. An untyped x is left alone rather
+    than charged either way."""
+
+    def test_membership_in_a_set_is_constant_per_check(self):
+        r = analyze("""n = int(input())
+seen = set()
+total = 0
+for x in range(n):
+    if x in seen:
+        total += 1
+    seen.add(x)
+print(total)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n')
+        self.assertIn('`in` on a set', next(l for l in r['lines'] if l['line'] == 5)['why'])
+
+    def test_membership_in_a_list_scans_it(self):
+        r = analyze("""n = int(input())
+data = list(range(n))
+total = 0
+for x in range(n):
+    if x in data:
+        total += 1
+print(total)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n²')
+        self.assertIn('`in` on a list', next(l for l in r['lines'] if l['line'] == 5)['why'])
+
+    def test_membership_in_a_name_of_unknown_type_is_left_alone(self):
+        r = analyze("""n = int(input())
+total = 0
+for x in range(n):
+    if x in data:
+        total += 1
+print(total)
+""")
+        self.assertTrue(r['known'])
+        self.assertEqual(r['class'], 'n')

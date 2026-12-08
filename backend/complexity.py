@@ -17,6 +17,8 @@ class.
 from __future__ import annotations
 
 import ast
+
+from backend import costs
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -98,6 +100,19 @@ def is_const(node: ast.AST, value=None) -> bool:
     return False
 
 
+# A cost from the table, as a shape of the thing it works on: "constant", "log n", "n", "n log n", "n²".
+def cost_shape(cost: str, size: Shape) -> Shape:
+    if cost == costs.CONSTANT:
+        return CONST
+    if cost == costs.LOG:
+        return LOG
+    if cost == costs.LINEAR:
+        return size
+    if cost == costs.NLOGN:
+        return mul(size, LOG)
+    return mul(size, size)
+
+
 class Reader:
     def __init__(self, source: str):
         self.tree = ast.parse(source)
@@ -112,6 +127,7 @@ class Reader:
                     if isinstance(target, ast.Name):
                         self.size_names.add(target.id)
         self.lines: dict[int, tuple[Shape, str]] = {}
+        self.kinds: dict[str, str] = self._collect_kinds()
         self.refused: CannotTell | None = None
         self.params: dict[str, Shape] = {}      # a helper's parameter -> what the call site passed
         self.current: str | None = None          # the function being walked (its own calls are the recursion)
@@ -179,6 +195,142 @@ class Reader:
         if isinstance(node, ast.Dict):
             return len(node.keys)
         return None
+
+    # -- what a call costs
+    def _collect_kinds(self) -> dict[str, str]:
+        """Which names hold a list, a set, a dict, a deque or a heap: only what the code makes plain (`s = set()`,
+        `d = {}`, `a = []`, `q = deque()`, `heapq.heapify(h)`), never a guess from how a name is used."""
+        kinds: dict[str, str] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                kind = self._made_kind(node.value)
+                if kind:
+                    kinds[node.targets[0].id] = kind
+        return kinds
+
+    def _made_kind(self, node: ast.AST) -> str | None:
+        if isinstance(node, (ast.List, ast.ListComp)):
+            return 'list'
+        if isinstance(node, (ast.Set, ast.SetComp)):
+            return 'set'
+        if isinstance(node, (ast.Dict, ast.DictComp)):
+            return 'dict'
+        if isinstance(node, ast.Tuple):
+            return 'tuple'
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return 'str'
+        if isinstance(node, ast.Call):
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ''
+            if name in ('set', 'frozenset'):
+                return 'set'
+            if name in ('dict', 'Counter', 'defaultdict', 'OrderedDict'):
+                return 'dict'
+            if name in ('list', 'sorted'):
+                return 'list'
+            if name == 'deque':
+                return 'deque'
+            if name == 'tuple':
+                return 'tuple'
+            if name == 'heapify':
+                return 'heap'
+        return None
+
+    def kind_of(self, node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return self.kinds.get(node.id)
+        if isinstance(node, (ast.List, ast.ListComp)):
+            return 'list'
+        if isinstance(node, (ast.Set, ast.SetComp)):
+            return 'set'
+        if isinstance(node, (ast.Dict, ast.DictComp)):
+            return 'dict'
+        if isinstance(node, ast.Tuple):
+            return 'tuple'
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return 'str'
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            made = {'str': 'str', 'list': 'list', 'sorted': 'list', 'set': 'set', 'dict': 'dict', 'tuple': 'tuple'}.get(node.func.id)
+            if made:
+                return made            # str(i).split(...): the constructor says what the result is
+        return None
+
+    def operand_size(self, node: ast.AST | None) -> Shape:
+        """How big the thing an operation works on is: the shape the reader can see, and a collection the input built
+        counts as input-sized, the same reading for_shape already makes of `for v in data:`."""
+        if node is None:
+            return CONST
+        size = self.shape(node) or CONST
+        if size == CONST and isinstance(node, ast.Name) and node.id in self.kinds and self.size_names:
+            return LINEAR
+        return size
+
+    def call_cost(self, node: ast.Call) -> tuple[Shape, str] | None:
+        """What this call costs, and why. None when the call is not the table's business (a function of this program,
+        which _follow_calls charges). Refuses, with the line, when the table does not know the call."""
+        func = node.func
+        arg = node.args[0] if node.args else None
+        size = self.operand_size(arg)
+        if isinstance(func, ast.Name):
+            name = func.id
+            if name in self.functions or name == self.current:
+                return None
+            if name in costs.PYTHON_BUILTINS:
+                cost, note = costs.PYTHON_BUILTINS[name]
+                return cost_shape(cost, size), f'{name}(), {note}'
+            raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not in the table")
+        if isinstance(func, ast.Attribute):
+            module = func.value.id if isinstance(func.value, ast.Name) else None
+            if module in ('heapq', 'bisect', 'math', 'collections'):
+                table = {'heapq': {'heappush': costs.LOG, 'heappop': costs.LOG, 'heapify': costs.LINEAR,
+                                   'heappushpop': costs.LOG, 'heapreplace': costs.LOG},
+                         'bisect': {'insort': costs.LINEAR, 'insort_left': costs.LINEAR, 'insort_right': costs.LINEAR,
+                                    'bisect': costs.LOG, 'bisect_left': costs.LOG, 'bisect_right': costs.LOG},
+                         'math': {'sqrt': costs.CONSTANT, 'gcd': costs.CONSTANT, 'log': costs.CONSTANT, 'floor': costs.CONSTANT},
+                         'collections': {'deque': costs.LINEAR, 'Counter': costs.LINEAR}}[module]
+                if func.attr in table:
+                    return cost_shape(table[func.attr], size), f'{module}.{func.attr}()'
+                raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not in the table")
+            method = func.attr
+            kind = self.kind_of(func.value)
+            if kind == 'str' and method in costs.STR_METHODS:
+                cost, note = costs.STR_METHODS[method]
+                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a string, {note}'
+            if kind == 'tuple' and method in costs.PYTHON_METHODS.get('list', {}):
+                cost, note = costs.PYTHON_METHODS['list'][method]      # a tuple scans like a list
+                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a tuple, {note}'
+            if kind and method in costs.PYTHON_METHODS.get(kind, {}):
+                cost, note = costs.PYTHON_METHODS[kind][method]
+                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a {kind}, {note}'
+            if method in costs.PYTHON_ANY:
+                cost, note = costs.PYTHON_ANY[method]
+                return cost_shape(cost, CONST), f'{method}(), {note}'
+            if kind is None:
+                raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not known: the code does not say what "
+                                               f"'{src(func.value)}' holds")
+            raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not in the table")
+        return None
+
+    def member_cost(self, node: ast.Compare) -> tuple[Shape, str] | None:
+        """`v in x` costs a scan of x when x is a list, a tuple or a string, and one hash when it is a set or a dict.
+        Only when the code shows which: an untyped x is left as it was rather than charged either way."""
+        for op, comp in zip(node.ops, node.comparators):
+            if not isinstance(op, (ast.In, ast.NotIn)):
+                continue
+            kind = self.kind_of(comp)
+            if kind in costs.PYTHON_MEMBERSHIP:
+                cost, note = costs.PYTHON_MEMBERSHIP[kind]
+                return cost_shape(cost, self.operand_size(comp)), f'`in` on a {kind}, {note}'
+        return None
+
+    def stmt_cost(self, st: ast.AST) -> tuple[Shape, str] | None:
+        """The costliest known operation in a statement: the line costs that much."""
+        best: tuple[Shape, str] | None = None
+        for node in ast.walk(st):
+            got = self.call_cost(node) if isinstance(node, ast.Call) else self.member_cost(node) if isinstance(node, ast.Compare) else None
+            if got is not None and (best is None or rank(got[0]) > rank(best[0])):
+                best = got
+        return best
 
     # -- loops
     def for_shape(self, node: ast.For) -> Shape:
@@ -343,7 +495,11 @@ class Reader:
                 self.walk(st.body, inside, self._why_loop(why, inner), depth)
                 self.walk(st.orelse, mult, why, depth)
             elif isinstance(st, ast.If):
-                self.record(st.lineno, mult, why)
+                got = self.stmt_cost(st.test)
+                if got is None:
+                    self.record(st.lineno, mult, why)
+                else:
+                    self.record(st.lineno, mul(mult, got[0]), f'{got[1]}' + (f', {why}' if why else ''))
                 self.walk(st.body, mult, why, depth)
                 self.walk(st.orelse, mult, why, depth)
             elif isinstance(st, (ast.With, ast.AsyncWith)):
@@ -357,7 +513,12 @@ class Reader:
                 self.walk(st.orelse, mult, why, depth)
                 self.walk(st.finalbody, mult, why, depth)
             else:
-                self.record(st.lineno, mult, why)
+                got = self.stmt_cost(st)
+                if got is None:
+                    self.record(st.lineno, mult, why)
+                else:
+                    shape, note = got
+                    self.record(st.lineno, mul(mult, shape), f'{note}' + (f', {why}' if why else ''))
                 self._follow_calls(st, mult, depth)
 
     @staticmethod

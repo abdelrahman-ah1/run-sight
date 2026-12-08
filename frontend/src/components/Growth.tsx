@@ -3,32 +3,29 @@
 // curve (growth.ts). The verdict is an estimate from the sizes actually run, and says so.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../types';
-import { MAIN_CLASSES, SIZES, findSizeLiterals, fitGrowth, modelLabel, modelName, readsInput, withSize } from '../growth';
+import { MAIN_CLASSES, SIZES, findSizeKnobs, fitGrowth, modelLabel, modelName, span, withKnob } from '../growth';
 import type { Fit } from '../growth';
 import { errorText, isHosted, noteHealth, postRun, VisitorCheckError } from '../api';
 import { Info } from './Info';
 
 interface Run { n: number; status: string; lines: number | null; calls: number | null; ms: number; error?: string }
 type Metric = 'lines' | 'calls';
-// What the size is applied to: the whole program (each run gets the size as its input), or one number in the code.
-type Scope = 'main' | 'literal';
 const MAX_RUNS = 24, SLOW_RUN_MS = 2500, BUDGET_MS = 30000;
 // 1,000 · 10k · 2.5M · 1B: short labels, a decimal only when it says something (1M, not 1.0M).
 const short = (x: number) => (Number.isInteger(x) || x >= 10 ? String(Math.round(x)) : x.toFixed(1));
 const fmt = (v: number) => (v >= 1e9 ? `${short(v / 1e9)}B` : v >= 1e6 ? `${short(v / 1e6)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v.toLocaleString());
 
-export function Growth({ trace }: { trace: Trace }) {
+export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (points: { n: number; work: number }[]) => void }) {
   const language = /g\+\+|gcc|clang|c\+\+/i.test(trace.runtime.implementation) ? 'cpp' : 'python';
-  const candidates = useMemo(() => findSizeLiterals(trace.source, language), [trace.source, language]);
-  const takesInput = useMemo(() => readsInput(trace.source, language), [trace.source, language]);
+  // What the size is: the input the program reads, a number in its code (a loop bound, a recursion depth), or the length
+  // of a list of numbers it works on. The first is the one "Measure growth" uses; the reader can pick another.
+  const knobs = useMemo(() => findSizeKnobs(trace.source, language), [trace.source, language]);
   const [pick, setPick] = useState(0), [runs, setRuns] = useState<Run[]>([]), [running, setRunning] = useState(false);
-  // A program that reads its input is measured whole, the way it is meant to be run; one that has the size written into
-  // it can only be measured by replacing that number.
-  const [scope, setScope] = useState<Scope>(takesInput ? 'main' : 'literal');
+  const [showAll, setShowAll] = useState(false);
   const [note, setNote] = useState(''), [metric, setMetric] = useState<Metric>('lines'), [logPick, setLogPick] = useState<boolean | null>(null);
   const [backend, setBackend] = useState<'checking' | 'online' | 'offline' | 'no-cpp'>('checking');
   const stopped = useRef(false), inFlight = useRef<AbortController | null>(null);
-  useEffect(() => { setPick(0); setRuns([]); setNote(''); setLogPick(null); setScope(takesInput ? 'main' : 'literal'); stopped.current = true; inFlight.current?.abort(); }, [trace, takesInput]);
+  useEffect(() => { setPick(0); setRuns([]); setNote(''); setLogPick(null); setShowAll(false); stopped.current = true; inFlight.current?.abort(); }, [trace]);
   useEffect(() => {
     let live = true;
     fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
@@ -38,8 +35,8 @@ export function Growth({ trace }: { trace: Trace }) {
   }, [language]);
 
   async function measure() {
-    const at = candidates[pick];
-    if (scope === 'literal' && !at) return;
+    const knob = knobs[pick];
+    if (!knob) return;
     stopped.current = false; setRunning(true); setRuns([]); setNote('');
     const started = performance.now(), done: Run[] = [];
     try {
@@ -51,9 +48,8 @@ export function Growth({ trace }: { trace: Trace }) {
         for (;;) {   // another run in progress (HTTP 429): wait a moment and try again, within the budget
           // Stop aborts this request too: the backend then ends the program at once (it watches for the browser leaving).
           inFlight.current = new AbortController();
-          res = await postRun('/api/count', scope === 'main'
-            ? { source: trace.source, language, timeout: 5, stdin: `${n}\n` }      // the whole program, run at that input
-            : { source: withSize(trace.source, at!, n), language, timeout: 5 }, inFlight.current.signal);
+          const run = withKnob(trace.source, knob, n);   // the size in the code, or handed in as the input it reads
+          res = await postRun('/api/count', { source: run.source, language, timeout: 5, ...(run.stdin !== undefined ? { stdin: run.stdin } : {}) }, inFlight.current.signal);
           if (res.status !== 429 || stopped.current || performance.now() - started > BUDGET_MS) break;
           await new Promise((r) => setTimeout(r, 400));
         }
@@ -77,15 +73,34 @@ export function Growth({ trace }: { trace: Trace }) {
 
   const ok = runs.filter((r) => r.status === 'ok' && r[metric] !== null);
   const growth = useMemo(() => (ok.length ? fitGrowth(ok.map((r) => ({ n: r.n, work: r[metric] as number }))) : null), [runs, metric]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The sizes the class curve above is drawn against. Always the lines run, whichever measure this section is showing:
+  // the class is about the work done, and the curve it is drawn with counts lines.
+  const reported = useRef('');
+  useEffect(() => {
+    if (!onMeasured) return;
+    const points = ok.filter((r) => r.lines !== null).map((r) => ({ n: r.n, work: r.lines as number }));
+    const key = points.map((p) => `${p.n}=${p.work}`).join(',');
+    if (key === reported.current) return;
+    reported.current = key;
+    onMeasured(points);
+  }, [runs, metric, onMeasured]); // eslint-disable-line react-hooks/exhaustive-deps
   const word = metric === 'lines' ? 'lines run' : 'calls';
   // A log scale by default once the counts span more than a hundredfold: then an exponential is a straight line and
   // the small sizes stay visible. The reader can switch it either way.
   const values = ok.map((r) => r[metric] as number).filter((v) => v > 0);
   const log = logPick ?? (values.length > 1 && Math.max(...values) / Math.max(1, Math.min(...values)) > 100);
+  // The menu names how likely each candidate is, and keeps the numbers that are only part of an expression (an index,
+  // a modulo, a bound in a condition) behind a toggle: they are sizes only in the sense that they are numbers.
+  const ranked = knobs.map((k, i) => ({ k, i }));
+  const likely = ranked.filter(({ k }) => k.kind !== 'literal' || k.at.score >= 2);
+  const shown = showAll || !likely.length ? ranked.slice(0, 12) : likely.slice(0, 6);
+  if (!shown.some((s) => s.i === pick)) shown.push(ranked[pick]);
+  const rest = knobs.length - shown.length;
 
   return <div className="growth" data-testid="growth">
-    <h3>How the work grows <Info label="About the growth estimate">Measures the whole program at growing input sizes: either the
-      entire main, each run given the size as its input, or one number in the code replaced by 1, 2, 3, 4, 6, 8 and so on. It counts
+    <h3>How the work grows <Info label="About the growth estimate">Measures the program at growing input sizes, taking the size from the
+      program itself: the input it reads when it reads one, otherwise a number in its code (a loop bound, a recursion depth, a call argument),
+      otherwise the length of a list of numbers it works on, replaced by 1, 2, 3, 4, 6, 8 and so on. It counts
       the lines run and the calls at each size without recording steps (much faster, and not limited to
       2,000 steps). It stops at the first failure, at a run longer than 2.5 s, after 24 sizes or 30 s. Every main class is
       tried, constant, log n, √n, n, n log n, n², n³, exponential and n!, and the one that fits the larger sizes best is an
@@ -93,26 +108,36 @@ export function Growth({ trace }: { trace: Trace }) {
     {backend === 'offline' ? <p className="growth-msg" data-testid="growth-offline">Needs the local backend: start it and open this recording from the app.</p>
       : backend === 'no-cpp' ? <p className="growth-msg" data-testid="growth-nocpp">Counting C++ needs g++ and gcov on the backend's PATH (gcov comes with g++).</p>
       : <>
+        {knobs.length > 0 && <div className="growth-knobs">
+          <p className="growth-knobs-head"><span id="growth-knob-title">Input size</span>
+            <span>{knobs.length === 1 ? 'the one size this program gives away' : `${knobs.length} sizes this program gives away`}</span></p>
+          <div className={`growth-knob-list${showAll ? ' expanded' : ''}`} role="radiogroup" aria-labelledby="growth-knob-title">
+            {shown.map(({ k, i }) => <label key={`${k.kind}-${i}`} className={`growth-knob${i === pick ? ' picked' : ''}`} title={k.label}>
+              <input type="radio" name="growth-knob" value={i} checked={i === pick} disabled={running}
+                onChange={() => { setPick(i); setRuns([]); setNote(''); }} />
+              <span className="knob-kind">{k.kind === 'stdin' ? 'the input it reads' : k.kind === 'collection' ? `a list of ${k.at.length} numbers` : k.at.score >= 4 ? 'a number in the code' : 'another number in the code'}</span>
+              <code className="knob-code">{k.kind === 'stdin' ? 'stdin' : k.at.context}</code>
+              <span className="knob-line">{k.kind === 'stdin' ? '' : k.kind === 'literal' ? span(k.at) : `line ${k.at.line}`}</span>
+            </label>)}
+          </div>
+          {(showAll || rest > 0) && <button type="button" className="growth-knobs-more" data-testid="growth-knobs-more" onClick={() => setShowAll(!showAll)}>
+            {showAll ? 'Show fewer' : `Show ${rest} more, less likely`}</button>}
+          {knobs.length > 1 && <p className="growth-knobs-hint">The first is used unless you pick another.</p>}
+        </div>}
         <div className="growth-controls">
-          <label className="example-label">Scope<select aria-label="Scope" value={scope} disabled={running} onChange={(e) => { setScope(e.target.value as Scope); setRuns([]); setNote(''); }}>
-            <option value="main">Entire main (the whole program)</option>
-            <option value="literal">A number in the code</option></select></label>
-          {scope === 'literal' && candidates.length > 0 && <label className="example-label">Input size<select aria-label="Input size" value={pick} disabled={running} onChange={(e) => { setPick(Number(e.target.value)); setRuns([]); setNote(''); }}>
-            {candidates.slice(0, 12).map((c, k) => <option key={c.start} value={k}>{`line ${c.line}: ${c.value} in ${c.context.slice(0, 40)}`}</option>)}</select></label>}
           {running ? <button type="button" onClick={() => { stopped.current = true; inFlight.current?.abort(); }}>Stop</button>
             : <>
-              <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online' || (scope === 'main' ? !takesInput : !candidates.length)} onClick={() => void measure()}>Measure growth</button>
-              {backend === 'online' && (scope === 'main' ? !takesInput : !candidates.length) &&
-                <span className="growth-blocked" data-testid="growth-blocked">{scope === 'main'
-                  ? 'Nothing to vary: this program reads no input'
-                  : 'Nothing to vary: no whole number in the code'}</span>}
+              <button type="button" className="primary" data-testid="growth-run" disabled={backend !== 'online' || !knobs.length} onClick={() => void measure()}>Measure growth</button>
+              {backend === 'online' && !knobs.length &&
+                <span className="growth-blocked" data-testid="growth-blocked">Nothing to vary: this program reads no input and has no size in its code</span>}
             </>}
           {ok.length > 0 && <div className="growth-metric" role="group" aria-label="Measure">
             {(['lines', 'calls'] as const).map((m) => <button type="button" key={m} aria-pressed={metric === m} onClick={() => setMetric(m)}>{m === 'lines' ? 'Lines run' : 'Calls'}</button>)}</div>}
           {ok.length >= 2 && <button type="button" aria-pressed={log} data-testid="growth-log" onClick={() => setLogPick(!log)}>Log scale</button>}
         </div>
-        {scope === 'main' && !takesInput && <p className="growth-msg" data-testid="growth-noinput">This program reads no input, so the whole program does the same work at every size. Read the size from input, for example <code>n = int(input())</code>, or pick a number in the code.</p>}
-        {scope === 'literal' && !candidates.length && <p className="growth-msg" data-testid="growth-nosize">No whole number in this program to vary. Read the size from input and measure the entire main, or write it in the code as a number, for example <code>fib(20)</code>.</p>}
+        {!knobs.length && <p className="growth-msg" data-testid="growth-nosize">Nothing in this program says how big the input is: it reads no input,
+          has no whole number in its code and no list of numbers to grow. Read the size from input, write it as a number (<code>fib(20)</code>),
+          or put the data in a list literal (<code>data = [3, 1, 2]</code>).</p>}
         <p className="growth-warn">Runs this program again at each size, up to {MAX_RUNS} times{language === 'cpp' ? ', each compiled and run natively' : ''}. Use it only on programs that are safe to rerun.</p>
         {running && <p className="growth-msg" role="status" data-testid="growth-progress">Running… {runs.length} size{runs.length === 1 ? '' : 's'} so far{runs.length ? `, last n = ${runs[runs.length - 1].n}` : ''}.</p>}
         {note && <p className="growth-msg" data-testid="growth-note">{note}</p>}
