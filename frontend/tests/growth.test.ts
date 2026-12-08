@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSizeLiterals, fitGrowth, modelName, readsInput, withSize } from '../src/growth';
+import { findCollectionLiterals, findSizeKnobs, findSizeLiterals, fitGrowth, modelName, readsInput, span, withCollection, withKnob, withSize } from '../src/growth';
 
 describe('finding the input size in the source', () => {
   it('Python: the argument of a top-level call comes first; strings and comments are skipped', () => {
@@ -128,5 +128,125 @@ describe('the scope the size is applied to', () => {
   it('a program with its size written in has no input to give', () => {
     expect(readsInput('n = 6\nfor i in range(n):\n    print(i)\n', 'python')).toBe(false);
     expect(readsInput('int main() { int n = 40; return n; }', 'cpp')).toBe(false);
+  });
+});
+
+describe('the size a program gives away about itself', () => {
+  const knobs = (src: string, language: 'python' | 'cpp' = 'python') => findSizeKnobs(src, language);
+
+  it('a program that reads no input takes its size from a number in its code', () => {
+    const src = 'def make_data(n):\n    return list(range(n))\n\ndata = make_data(10)\nprint(len(data))\n';
+    const found = knobs(src);
+    expect(found[0]).toMatchObject({ kind: 'literal', label: 'line 4: 10 in data = make_data(10)' });
+  });
+
+  it('the length of a list of numbers is a size too, and its numbers are values, not sizes', () => {
+    const src = 'data = [5, 2, 9, 1]\ntotal = 0\nfor v in data:\n    total += v\nprint(total)\n';
+    expect(findSizeLiterals(src, 'python')).toHaveLength(0);            // nothing in the list is offered as a size
+    const found = knobs(src);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ kind: 'collection', at: { line: 1, length: 4, order: 'mixed' } });
+    expect(found[0].label).toBe('line 1: the 4 items in data = [5, 2, 9, 1]');
+  });
+
+  it('an index is not a list literal: the number in it is still a size', () => {
+    const src = 'def middle(items):\n    return items[len(items) // 2]\n\nprint(middle([4, 8]))\n';
+    expect(findCollectionLiterals(src, 'python').map((c) => c.length)).toEqual([2]);   // the argument, not the index
+    expect(findSizeLiterals(src, 'python').map((l) => l.value)).toContain(2);
+  });
+
+  it('the input it reads comes first, then a number in the code, then a list', () => {
+    const src = 'n = int(input())\ndata = [1, 2, 3]\ntotal = 0\nfor i in range(4):\n    total += data[i % len(data)] + n\nprint(total)\n';
+    const kinds = knobs(src).map((k) => k.kind);
+    expect(kinds[0]).toBe('stdin');
+    expect(kinds[1]).toBe('literal');
+    expect(kinds).toContain('collection');
+  });
+
+  it('a program with nothing to vary says so by offering no size at all', () => {
+    expect(knobs('print("hello")\n')).toHaveLength(0);
+    expect(knobs('name = "sara"\nprint(name)\n')).toHaveLength(0);
+  });
+
+  it('C++: an array initialiser is a list, and its numbers are not sizes', () => {
+    const src = '#include <cstdio>\nint main() {\n  int a[] = {5, 3, 8, 1};\n  int s = 0;\n  for (int i = 0; i < 4; i++) s += a[i];\n  printf("%d", s);\n}\n';
+    expect(findCollectionLiterals(src, 'cpp')[0]).toMatchObject({ length: 4, line: 3 });
+    expect(findSizeLiterals(src, 'cpp').map((l) => l.value)).not.toEqual(expect.arrayContaining([5, 3, 8, 1]));
+  });
+
+  it('a grown list keeps the order it had: sorted stays sorted, descending stays descending', () => {
+    const up = findCollectionLiterals('data = [1, 2, 3, 4]\nprint(data)\n', 'python')[0];
+    expect(withCollection('data = [1, 2, 3, 4]\nprint(data)\n', up, 6)).toBe('data = [1, 2, 3, 4, 5, 6]\nprint(data)\n');
+    const down = findCollectionLiterals('data = [9, 5, 2]\nprint(data)\n', 'python')[0];
+    expect(withCollection('data = [9, 5, 2]\nprint(data)\n', down, 4)).toBe('data = [4, 3, 2, 1]\nprint(data)\n');
+  });
+
+  it('a mixed list is grown into the same shuffled run every time, holding each number once', () => {
+    const src = 'data = [5, 2, 9, 1]\nprint(data)\n';
+    const at = findCollectionLiterals(src, 'python')[0];
+    const once = withCollection(src, at, 7), twice = withCollection(src, at, 7);
+    expect(once).toBe(twice);
+    const nums = once.slice(once.indexOf('[') + 1, once.indexOf(']')).split(',').map(Number).sort((a, b) => a - b);
+    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it('the input it reads is handed in as stdin, and the source is left alone', () => {
+    const src = 'n = int(input())\nprint(n)\n';
+    const stdin = knobs(src)[0];
+    expect(withKnob(src, stdin, 6)).toEqual({ source: src, stdin: '6\n' });
+    const literal = { kind: 'literal' as const, label: 'x', at: findSizeLiterals('print(fib(5))\n', 'python')[0] };
+    expect(withKnob('print(fib(5))\n', literal, 12)).toEqual({ source: 'print(fib(12))\n' });
+  });
+});
+
+describe('the lines a loop runs over', () => {
+  const lit = (src: string, value: number, language: 'python' | 'cpp' = 'python') =>
+    findSizeLiterals(src, language).find((l) => l.value === value)!;
+
+  it('a loop bound carries the span of the loop body, head line through its last line', () => {
+    const src = 'total = 0\nfor i in range(10):\n    total += i\n    total *= 2\nprint(total)\n';
+    expect(lit(src, 10).loop).toEqual({ from: 2, to: 4, nested: false });
+    expect(span(lit(src, 10))).toBe('lines 2-4');
+  });
+
+  it('a loop whose body is on the head line covers that one line', () => {
+    const src = 'total = 0\nfor i in range(10): total += i\nprint(total)\n';
+    expect(lit(src, 10).loop).toEqual({ from: 2, to: 2, nested: false });
+    expect(span(lit(src, 10))).toBe('line 2');
+  });
+
+  it('the inner loop of a nested pair says so, and the outer one does not', () => {
+    const src = 'for i in range(4):\n    for j in range(6):\n        print(i, j)\n';
+    expect(lit(src, 4).loop).toEqual({ from: 1, to: 3, nested: false });
+    expect(lit(src, 6).loop).toEqual({ from: 2, to: 3, nested: true });
+    expect(span(lit(src, 6))).toBe('lines 2-3 (nested)');
+  });
+
+  it('two loops one after the other are not nested', () => {
+    const src = 'for i in range(4):\n    print(i)\nfor j in range(6):\n    print(j)\n';
+    expect(lit(src, 4).loop).toEqual({ from: 1, to: 2, nested: false });
+    expect(lit(src, 6).loop).toEqual({ from: 3, to: 4, nested: false });
+  });
+
+  it('C++ finds the loop body by its braces', () => {
+    const src = '#include <cstdio>\nint main() {\n  int s = 0;\n  for (int i = 0; i < 10; i++) {\n    s += i;\n    s *= 2;\n  }\n  printf("%d", s);\n}\n';
+    expect(lit(src, 10, 'cpp').loop).toEqual({ from: 4, to: 7, nested: false });
+    expect(span(lit(src, 10, 'cpp'))).toBe('lines 4-7');
+  });
+
+  it('a number that is not a loop bound has no span', () => {
+    const src = 'answer = fib(5)\nprint(answer)\n';
+    expect(lit(src, 5).loop).toBeUndefined();
+    expect(span(lit(src, 5))).toBe('line 1');
+  });
+
+  it('a blank line or a comment inside the body does not end the loop', () => {
+    const src = 'for i in range(3):\n    print(i)\n\n    # a note\n    print(i * 2)\nprint("done")\n';
+    expect(lit(src, 3).loop).toEqual({ from: 1, to: 5, nested: false });
+  });
+
+  it('the menu label names the span, not just the head line', () => {
+    const found = findSizeKnobs('for i in range(10):\n    print(i)\nprint("x")\n', 'python');
+    expect(found[0].label).toBe('lines 1-2: 10 in for i in range(10):');
   });
 });
