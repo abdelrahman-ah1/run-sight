@@ -17,8 +17,11 @@ test('naive fib: the number in fib(5) is the input size, and the work grows expo
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole('button', { name: 'Explore recursion tree example' }).click();
   await page.getByRole('tab', { name: 'Cost' }).click();
-  await expect(page.getByLabel('Input size')).toHaveValue('0');
-  await expect(page.getByLabel('Input size').locator('option').first()).toHaveText('line 6: 5 in answer = fib(5)');
+  // One row per size the program gives away, the first one picked, the code it sits on and its line beside it.
+  await expect(page.getByRole('radiogroup', { name: 'Input size' }).getByRole('radio').first()).toBeChecked();
+  await expect(page.locator('.growth-knob').first()).toContainText('a number in the code');
+  await expect(page.locator('.growth-knob').first()).toContainText('answer = fib(5)');
+  await expect(page.locator('.growth-knob').first()).toContainText('line 6');
   await page.getByTestId('growth-run').click();
   await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 80000 });
   await expect(page.getByTestId('growth-verdict')).toContainText(/grow like exponential \(about 1\.6\dⁿ\)/);
@@ -50,7 +53,7 @@ test('C++: recursive factorial grows linearly, counted with the compiler\'s own 
   test.setTimeout(100000);
   await page.getByLabel('Example trace').selectOption('cpp_03_recursion');   // int r = fact(4);
   await page.getByRole('tab', { name: 'Cost' }).click();
-  await expect(page.getByLabel('Input size').locator('option').first()).toContainText('4 in int r = fact(4);');
+  await expect(page.locator('.growth-knob').first()).toContainText('int r = fact(4);');
   await page.getByTestId('growth-run').click();
   await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 80000 });
   await expect(page.getByTestId('growth-verdict')).toContainText('grow like n (linear)');
@@ -88,10 +91,74 @@ test('the size can be applied to the entire main: the whole program is rerun wit
   await page.getByRole('button', { name: 'Run and record' }).click();
   await expect(page.locator('.run-status')).toContainText('Recorded run:', { timeout: 60000 });
   await page.getByRole('tab', { name: 'Cost' }).click();
-  await expect(page.getByLabel('Scope')).toHaveValue('main');          // the default when the program reads input
+  // The input it reads is the first size offered, because that is how the program is meant to be run.
+  await expect(page.locator('.growth-knob').first()).toContainText('the input it reads');
   await page.getByTestId('growth-run').click();
   await expect(page.getByTestId('growth-verdict')).toContainText('grow like n (linear)', { timeout: 90000 });
-  await page.getByLabel('Scope').selectOption('literal');                // the other scope has nothing to vary here
+});
+
+test('a program that reads no input is measured by the list of numbers it works on', async ({ page }) => {
+  test.setTimeout(100000);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const edit = page.getByRole('button', { name: 'Edit code' });
+  if (await edit.isVisible()) await edit.click();
+  // Nothing reads input and no number says how big the data is: the list itself is the size.
+  await page.getByLabel('Python source code').fill('def total(items):\n    s = 0\n    for v in items:\n        s += v\n    return s\n\ndata = [5, 2, 9, 1, 7, 3]\nprint(total(data))\n');
+  await page.getByRole('button', { name: 'Run and record' }).click();
+  await expect(page.locator('.run-status')).toContainText('Recorded run:', { timeout: 60000 });
+  await page.getByRole('tab', { name: 'Cost' }).click();
+  await expect(page.locator('.growth-knob').first()).toContainText('a list of 6 numbers');
+  await expect(page.locator('.growth-knob').first()).toContainText('data = [5, 2, 9, 1, 7, 3]');
+  await page.getByTestId('growth-run').click();
+  await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 90000 });
+  await expect(page.getByTestId('growth-verdict')).toContainText('grow like n (linear)');
+  expect(await page.getByTestId('growth-table').locator('tbody tr').count()).toBeGreaterThanOrEqual(4);
+});
+
+test('the numbers the analysis is unsure about stay behind a toggle', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1440, height: 1400 });   // the toggle sits below the fold of a short window
+  const edit = page.getByRole('button', { name: 'Edit code' });
+  if (await edit.isVisible()) await edit.click();
+  // The 10 sets the work (an assignment on a top-level line); the 7 is only part of an expression, so it waits behind the toggle.
+  await page.getByLabel('Python source code').fill('total = 0\nn = 10\nfor i in range(n):\n    total += i % 7\nprint(total)\n');
+  await page.getByRole('button', { name: 'Run and record' }).click();
+  await expect(page.locator('.run-status')).toContainText('Recorded run:', { timeout: 60000 });
+  await page.getByRole('tab', { name: 'Cost' }).click();
+  await expect(page.locator('.growth-knob')).toHaveCount(1);
+  await expect(page.locator('.growth-knob').first()).toContainText('n = 10');
+  await expect(page.getByTestId('growth-knobs-more')).toHaveText('Show 1 more, less likely');
+  await page.getByTestId('growth-knobs-more').click();
+  await expect(page.locator('.growth-knob')).toHaveCount(2);
+  await expect(page.locator('.growth-knob').nth(1)).toContainText('total += i % 7');
+  await page.getByTestId('growth-knobs-more').click();
+  await expect(page.locator('.growth-knob')).toHaveCount(1);
+});
+
+test('a loop bound names the lines the loop runs over, and says when the loop is nested', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1440, height: 1400 });
+  const edit = page.getByRole('button', { name: 'Edit code' });
+  if (await edit.isVisible()) await edit.click();
+  await page.getByLabel('Python source code').fill('total = 0\nfor i in range(4):\n    for j in range(6):\n        total += i * j\nprint(total)\n');
+  await page.getByRole('button', { name: 'Run and record' }).click();
+  await expect(page.locator('.run-status')).toContainText('Recorded run:', { timeout: 60000 });
+  await page.getByRole('tab', { name: 'Cost' }).click();
+  // The bound of the outer loop covers lines 2 to 4; the inner one covers 3 to 4 and sits inside another loop.
+  await expect(page.locator('.growth-knob').first()).toContainText('for i in range(4):');
+  await expect(page.locator('.growth-knob').first()).toContainText('lines 2-4');
+  await expect(page.locator('.growth-knob').nth(1)).toContainText('lines 3-4 (nested)');
+});
+
+test('a program with nothing to vary says what it would need', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const edit = page.getByRole('button', { name: 'Edit code' });
+  if (await edit.isVisible()) await edit.click();
+  await page.getByLabel('Python source code').fill('def greet(name):\n    return "hi " + name\n\nprint(greet("sara"))\n');
+  await page.getByRole('button', { name: 'Run and record' }).click();
+  await expect(page.locator('.run-status')).toContainText('Recorded run:', { timeout: 60000 });
+  await page.getByRole('tab', { name: 'Cost' }).click();
   await expect(page.getByTestId('growth-nosize')).toBeVisible();
   await expect(page.getByTestId('growth-run')).toBeDisabled();
 });
