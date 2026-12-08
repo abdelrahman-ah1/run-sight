@@ -6,22 +6,64 @@
 // depend on how fast the machine is.
 
 // ---------------------------------------------------------------- the input size in the source
+export interface LoopSpan {
+  from: number; to: number;     // 1-based: the loop's head line through the last line of its body
+  nested: boolean;              // the loop sits inside another loop, so the work grows with the product
+}
 export interface SizeLiteral {
   start: number; end: number;   // character offsets of the number in the source
   line: number;                 // 1-based
   value: number;
   context: string;              // the line, trimmed, for the menu
+  loop?: LoopSpan;              // set when the number is a loop bound: the lines the loop runs over
   score: number;                // higher = more likely to be the input size
 }
+// A list or array literal of whole numbers (`[5, 2, 9]`, `{3, 1, 2}`). Its length is the size of the data the program
+// works on, so growing it measures the work when nothing in the code says n.
+export interface CollectionLiteral {
+  start: number; end: number;   // [start, end): the whole literal, brackets included
+  line: number;
+  length: number;
+  order: 'up' | 'down' | 'mixed';   // how its numbers run, so the grown list keeps the shape the program expects
+  context: string;
+  score: number;
+}
+interface Scanned { literals: SizeLiteral[]; collections: CollectionLiteral[] }
 
-// Whole-number literals outside strings and comments, most likely input size first: an argument of a call on a
-// top-level line (Python: not indented; C++: inside main) such as the 8 in `answer = fib(8)`, then other call
-// arguments and top-level assignments (`n = 20`), then the rest.
-export function findSizeLiterals(source: string, language: 'python' | 'cpp'): SizeLiteral[] {
-  const out: SizeLiteral[] = [];
+// One pass over the source, skipping strings and comments: the whole numbers that could be the input size, and the
+// literals of numbers. A number inside such a literal is a value, not a size, so it is never offered as one.
+function scan(source: string, language: 'python' | 'cpp'): Scanned {
+  const literals: SizeLiteral[] = [], collections: CollectionLiteral[] = [];
+  const loops = loopSpans(source, language);
   const mainAt = language === 'cpp' ? source.search(/\bint\s+main\s*\(/) : -1;
+  const stack: boolean[] = [];   // per open bracket: does it hold a literal of values?
   let i = 0, line = 1;
   const isId = (c: string | undefined) => !!c && /[A-Za-z0-9_.]/.test(c);
+  const lineAt = (at: number) => { const s = source.lastIndexOf('\n', at - 1) + 1, e = source.indexOf('\n', at); return source.slice(s, e < 0 ? undefined : e); };
+  const top = (at: number) => (language === 'python' ? !/^\s/.test(lineAt(at)) : mainAt >= 0 && at > mainAt);
+  // `[` or `{` opens a literal of values, not an index (`a[i]`), a call (`f(`) or a block (`{`).
+  const opensLiteral = (c: string, at: number) => {
+    let j = at - 1;
+    while (j >= 0 && /\s/.test(source[j])) j--;
+    const p = source[j];
+    return c === '[' ? !(isId(p) || p === ')' || p === ']' || p === '}') : p === '=' || p === ',' || p === '(' || p === '[' || p === '{';
+  };
+  const closesAt = (at: number) => {   // the index of the bracket that closes the one at `at`, or -1
+    let depth = 0;
+    for (let j = at; j < source.length; j++) {
+      const ch = source[j];
+      if (ch === '[' || ch === '{' || ch === '(') depth++;
+      else if (ch === ']' || ch === '}' || ch === ')') { depth--; if (depth === 0) return j; }
+    }
+    return -1;
+  };
+  // The numbers of a literal that holds nothing but whole numbers, or null when it holds anything else.
+  const numbers = (text: string) => {
+    const parts = text.split(',').map((x) => x.trim()).filter((x) => x.length > 0);
+    return parts.length > 0 && parts.every((x) => /^\d+$/.test(x)) ? parts.map(Number) : null;
+  };
+  const orderOf = (xs: number[]): CollectionLiteral['order'] =>
+    (xs.every((x, k) => k === 0 || x >= xs[k - 1]) ? 'up' : xs.every((x, k) => k === 0 || x <= xs[k - 1]) ? 'down' : 'mixed');
   while (i < source.length) {
     const c = source[i], two = source.slice(i, i + 2), three = source.slice(i, i + 3);
     if (c === '\n') { line++; i++; continue; }
@@ -34,28 +76,136 @@ export function findSizeLiterals(source: string, language: 'python' | 'cpp'): Si
       while (j < source.length && source[j] !== c && source[j] !== '\n') j += source[j] === '\\' ? 2 : 1;
       i = j + 1; continue;
     }
+    if (c === '[' || c === '{') {
+      const isLiteral = opensLiteral(c, i), close = isLiteral ? closesAt(i) : -1;
+      if (close > i) {
+        const found = numbers(source.slice(i + 1, close));
+        if (found && found.length >= 2) {
+          collections.push({ start: i, end: close + 1, line, length: found.length, order: orderOf(found),
+            context: lineAt(i).trim(), score: (top(i) ? 2 : 0) + (found.length >= 3 ? 0.5 : 0) });
+          line += (source.slice(i, close).match(/\n/g) ?? []).length;   // its numbers are values, so skip them
+          i = close + 1; continue;
+        }
+      }
+      stack.push(isLiteral); i++; continue;
+    }
+    if (c === ']' || c === '}' || c === ')') { stack.pop(); i++; continue; }
     if (/[0-9]/.test(c) && !isId(source[i - 1])) {
       let j = i;
       while (j < source.length && /[0-9]/.test(source[j])) j++;
-      if (!isId(source[j]) && !/[eExXbBoO]/.test(source[j] ?? '')) {
+      if (!isId(source[j]) && !/[eExXbBoO]/.test(source[j] ?? '') && !stack.some(Boolean)) {
         const value = Number(source.slice(i, j));
         if (value >= 1 && value <= 1_000_000) {
-          const lineStart = source.lastIndexOf('\n', i - 1) + 1, lineEnd = source.indexOf('\n', i), text = source.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
-          const before = source.slice(lineStart, i).replace(/\s+$/, ''), prev = before.at(-1);
+          const before = source.slice(source.lastIndexOf('\n', i - 1) + 1, i).replace(/\s+$/, ''), prev = before.at(-1);
           const inCall = prev === '(' || prev === ',';
-          const top = language === 'python' ? !/^\s/.test(text) : mainAt >= 0 && i > mainAt;
           const assigned = /^\s*(?:[A-Za-z_]\w*\s+)?[A-Za-z_]\w*\s*=\s*$/.test(before);
-          out.push({ start: i, end: j, line, value, context: text.trim(), score: (inCall ? 2 : assigned ? 1.5 : 0) + (top ? 2 : 0) });
+          literals.push({ start: i, end: j, line, value, context: lineAt(i).trim(), loop: loops.get(line),
+            score: (inCall ? 2 : assigned ? 1.5 : 0) + (top(i) ? 2 : 0) });
         }
       }
       i = j; continue;
     }
     i++;
   }
-  return out.sort((a, b) => b.score - a.score || b.start - a.start);
+  return { literals, collections };
+}
+
+// The lines each loop covers, by the line its head is on: the head through the last line of its body. Python by
+// indentation, C++ by the braces after the head. A one-line loop (`for i in range(10): total += i`) covers that one
+// line, so its span is a single line and reads as "line 10".
+function loopSpans(source: string, language: 'python' | 'cpp'): Map<number, LoopSpan> {
+  const lines = source.split('\n');
+  const heads = language === 'python' ? /^(for|while)\b/ : /\b(for|while)\s*\(/;
+  const spans: { head: number; to: number }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!heads.test(lines[i].trimStart())) continue;
+    let to = i;
+    if (language === 'python') {
+      const indent = lines[i].length - lines[i].trimStart().length;
+      for (let j = i + 1; j < lines.length; j++) {
+        const text = lines[j].trimStart();
+        if (!text || text.startsWith('#')) continue;           // a blank line or a comment does not end the body
+        if (lines[j].length - text.length <= indent) break;
+        to = j;
+      }
+    } else {
+      const open = lines[i].indexOf('{', lines[i].indexOf('('));
+      if (open < 0) {                                          // no braces: the body is the next line
+        for (let j = i + 1; j < lines.length; j++) if (lines[j].trim()) { to = j; break; }
+      } else {
+        let depth = 0;
+        outer: for (let j = i; j < lines.length; j++) {
+          for (let k = j === i ? open : 0; k < lines[j].length; k++) {
+            if (lines[j][k] === '{') depth++;
+            else if (lines[j][k] === '}' && --depth === 0) { to = j; break outer; }
+          }
+        }
+      }
+    }
+    spans.push({ head: i + 1, to: to + 1 });
+  }
+  const byHead = new Map<number, LoopSpan>();
+  for (const s of spans) byHead.set(s.head, { from: s.head, to: s.to, nested: spans.some((o) => o.head < s.head && o.to >= s.head) });
+  return byHead;
+}
+
+// Whole-number literals outside strings, comments and literals of values, most likely input size first: an argument of
+// a call on a top-level line (Python: not indented; C++: inside main) such as the 8 in `answer = fib(8)`, then other
+// call arguments and top-level assignments (`n = 20`), then the rest.
+const byScore = (a: { score: number; start: number }, b: { score: number; start: number }) => b.score - a.score || b.start - a.start;
+export function findSizeLiterals(source: string, language: 'python' | 'cpp'): SizeLiteral[] {
+  return scan(source, language).literals.sort(byScore);
+}
+// The literals of numbers the program works on, the longest first: the data a program that reads no input is given.
+export function findCollectionLiterals(source: string, language: 'python' | 'cpp'): CollectionLiteral[] {
+  return scan(source, language).collections.sort((a, b) => b.score - a.score || b.length - a.length || b.start - a.start);
 }
 
 export const withSize = (source: string, at: SizeLiteral, n: number) => source.slice(0, at.start) + String(n) + source.slice(at.end);
+
+// 1..n shuffled the same way every time, so the same size always measures the same program.
+function shuffled(n: number): number[] {
+  const out = Array.from({ length: n }, (_, k) => k + 1);
+  let x = 12345;
+  for (let k = n - 1; k > 0; k--) {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    const j = x % (k + 1);
+    [out[k], out[j]] = [out[j], out[k]];
+  }
+  return out;
+}
+// The same literal holding n numbers, keeping the order its numbers were in: a sorted list stays sorted (a binary
+// search keeps working), a descending one stays descending, and anything else becomes the same shuffled run each time.
+export function withCollection(source: string, at: CollectionLiteral, n: number): string {
+  const items = at.order === 'up' ? Array.from({ length: n }, (_, k) => k + 1)
+    : at.order === 'down' ? Array.from({ length: n }, (_, k) => n - k) : shuffled(n);
+  return source.slice(0, at.start) + source[at.start] + items.join(', ') + source[at.end - 1] + source.slice(at.end);
+}
+
+// What the measurement varies, the most likely size first: the input the program reads (only when it reads one), then
+// a number in its code (a loop bound, a recursion depth, a call argument), then the length of a list of numbers it
+// works on. The reader can pick another; the first is what "Measure growth" uses without a choice.
+export type SizeKnob =
+  | { kind: 'stdin'; label: string }
+  | { kind: 'literal'; label: string; at: SizeLiteral }
+  | { kind: 'collection'; label: string; at: CollectionLiteral };
+
+// "line 12", or the lines the loop runs over when the number is its bound.
+export const span = (at: SizeLiteral) => (at.loop ? (at.loop.from === at.loop.to ? `line ${at.loop.from}` : `lines ${at.loop.from}-${at.loop.to}`) + (at.loop.nested ? ' (nested)' : '') : `line ${at.line}`);
+export function findSizeKnobs(source: string, language: 'python' | 'cpp'): SizeKnob[] {
+  const knobs: SizeKnob[] = [];
+  if (readsInput(source, language)) knobs.push({ kind: 'stdin', label: 'the input it reads (stdin)' });
+  for (const at of findSizeLiterals(source, language)) knobs.push({ kind: 'literal', at, label: `${span(at)}: ${at.value} in ${at.context.slice(0, 40)}` });
+  for (const at of findCollectionLiterals(source, language)) knobs.push({ kind: 'collection', at, label: `line ${at.line}: the ${at.length} items in ${at.context.slice(0, 40)}` });
+  return knobs;
+}
+
+// The program as it has to be run to measure size n, and the input it gets: nothing to change for the input it reads.
+export function withKnob(source: string, knob: SizeKnob, n: number): { source: string; stdin?: string } {
+  if (knob.kind === 'literal') return { source: withSize(source, knob.at, n) };
+  if (knob.kind === 'collection') return { source: withCollection(source, knob.at, n) };
+  return { source, stdin: `${n}\n` };
+}
 
 // Does the program read its input? Then the growth estimate can run the entire main at each size and hand it that size on
 // stdin, instead of replacing a number in the code. A comment or a string that mentions input() counts too: this only
@@ -98,7 +248,7 @@ const SHAPES: Record<Exclude<ModelId, 'exponential' | 'n!'>, (n: number) => numb
 };
 // ln(n!): summed exactly for small n, then Stirling's series. n! passes what a double can hold at n = 171, so the
 // factorial curve is fitted and judged in logarithms from end to end.
-function lnFactorial(n: number): number {
+export function lnFactorial(n: number): number {
   if (n <= 1) return 0;
   if (n < 16) { let s = 0; for (let k = 2; k <= n; k++) s += Math.log(k); return s; }
   return n * Math.log(n) - n + 0.5 * Math.log(2 * Math.PI * n) + 1 / (12 * n) - 1 / (360 * n ** 3);
