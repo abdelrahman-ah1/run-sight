@@ -1,9 +1,10 @@
 // The Cost tab (cost.ts): what this run cost, from this one recording. How many lines ran, how many calls, how deep
 // the recursion went, per function, the hottest lines, and a note where calls repeated work already done.
 // It describes this input only; how the work grows with the input needs several runs at different sizes.
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Trace } from '../types';
 import type { CallTree } from '../calltree';
+import type { CurvePoint } from '../classcurve';
 import { lineCounts, repeatNote, runCost } from '../cost';
 import { Info } from './Info';
 import { ComplexityPanel } from './ComplexityPanel';
@@ -16,6 +17,12 @@ export function Cost({ trace, tree, index, lines, onShowCounts, countsShown }: {
   trace: Trace; tree: CallTree; index: number; lines: string[]; onShowCounts: () => void; countsShown: boolean;
 }) {
   const cost = useMemo(() => runCost(trace.events, tree), [trace, tree]);
+  // The sizes the growth measurement has run, which the class curve above is drawn against. It lives here because the
+  // measurement (Growth) sits below the class (ComplexityPanel) and both need the same points.
+  const [measured, setMeasured] = useState<CurvePoint[]>([]);
+  useEffect(() => { setMeasured([]); }, [trace]);
+  const onMeasured = useCallback((points: { n: number; work: number }[]) =>
+    setMeasured(points.map((p) => ({ ...p, from: 'sweep' as const }))), []);
   const soFar = useMemo(() => [...lineCounts(trace.events, index).values()].reduce((a, b) => a + b, 0), [trace, index]);
   const notes = cost.functions.map(repeatNote).filter((n): n is string => n !== null);
   return <section className="panel cost" aria-label="Cost of this run">
@@ -40,7 +47,7 @@ export function Cost({ trace, tree, index, lines, onShowCounts, countsShown }: {
       <ol className="cost-hot" data-testid="cost-hottest">{cost.hottest.map((h) => <li key={h.line}>
         <span className="cost-hot-n">{h.count.toLocaleString()}×</span> <span className="cost-hot-line">line {h.line}</span>{' '}
         <code>{(lines[h.line - 1] ?? '').trim().slice(0, 60)}</code></li>)}</ol></>}
-    <ComplexityPanel trace={trace}/>
-    <Growth trace={trace}/>
+    <ComplexityPanel trace={trace} measured={measured}/>
+    <Growth trace={trace} onMeasured={onMeasured}/>
   </section>;
 }
