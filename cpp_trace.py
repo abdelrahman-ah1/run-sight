@@ -37,6 +37,10 @@ HERE = Path(__file__).resolve().parent
 WORKER = HERE / "cpp_gdb_worker.py"
 SOURCE_NAME = "main.cpp"
 COMPILE_TIMEOUT = 20.0
+# A build that uses the precompiled <bits/stdc++.h> spends its time instantiating templates, not parsing: the same
+# small program has measured 4-22 s on the server, either side of the 20 s above. It gets the 2x the header build itself
+# gets, so a slow machine finishes the compile a visitor is waiting for instead of reporting a timeout a second later.
+PRECOMPILED_COMPILE_TIMEOUT = COMPILE_TIMEOUT * 2
 MAX_DIAGNOSTICS = 25
 
 # Things the tracer cannot follow or contain. A heuristic text scan, not a security filter.
@@ -564,9 +568,10 @@ def pch_flags(kind):
     return out
 
 
-def precompiled_stdcxx(gpp, kind, env, cancel=None):
+def precompiled_stdcxx(gpp, kind, env):
     """The folder holding stdc++.h and its precompiled stdc++.h.gch for this compiler and kind, made on first use;
-    None without a cache folder or when it fails."""
+    None without a cache folder or when it fails. Takes no request's cancel token: the header is shared by every run,
+    so a visitor who gives up must not throw away a build of 10-20 s that the next visitor needs too."""
     cache = build_cache_dir()
     if cache is None:
         return None
@@ -586,7 +591,7 @@ def precompiled_stdcxx(gpp, kind, env, cancel=None):
             (folder / "stdc++.h").write_text("#include <bits/stdc++.h>\n", encoding="utf-8")
             with open(folder / "pch.log", "wb") as log:
                 code, timed_out, reason = run_limited([gpp, *flags, "-x", "c++-header", "stdc++.h", "-o", "stdc++.h.gch.tmp"], folder,
-                                                      COMPILE_TIMEOUT * 2, env, stdout=log, stderr=log, cpu=COMPILE_TIMEOUT * 2 + 5, cancel=cancel,
+                                                      COMPILE_TIMEOUT * 2, env, stdout=log, stderr=log, cpu=COMPILE_TIMEOUT * 2 + 5,
                                                       file_bytes=PCH_FILE_BYTES)
             if code == 0 and not timed_out and reason is None:
                 os.replace(folder / "stdc++.h.gch.tmp", gch)
@@ -678,13 +683,15 @@ def _compile(gpp, source, kind, flags, folder, env, cached, cancel=None, pch=Non
     _write_same(folder / SOURCE_NAME, source)
     _write_same(folder / "prelude.h", PRELUDE)
     exe, log_path = folder / (kind + ".exe"), folder / (kind + ".log")
+    budget = PRECOMPILED_COMPILE_TIMEOUT if pch else COMPILE_TIMEOUT
     with open(log_path, "wb") as log:
-        code, timed_out, reason = run_limited([gpp, *flags, SOURCE_NAME, "-o", exe.name], folder, COMPILE_TIMEOUT, env,
-                                              stdout=log, stderr=log, cpu=COMPILE_TIMEOUT + 5, cancel=cancel,
+        code, timed_out, reason = run_limited([gpp, *flags, SOURCE_NAME, "-o", exe.name], folder, budget, env,
+                                              stdout=log, stderr=log, cpu=budget + 5, cancel=cancel,
                                               readable=[pch] if pch else ())
     ok = code == 0 and exe.exists() and reason != "cancelled"
     return {"exe": exe if ok else None, "source": folder / SOURCE_NAME, "folder": folder, "code": code if ok or code else 1,
-            "timed_out": timed_out, "cancelled": reason == "cancelled", "log": read_text(log_path, 100000), "cached": cached}
+            "timed_out": timed_out, "cancelled": reason == "cancelled", "budget": budget,
+            "log": read_text(log_path, 100000), "cached": cached}
 
 
 # One row of `objdump --dwarf=decodedline`: file, line, address, optional view number, and "x" for a statement start.
@@ -802,7 +809,7 @@ def capture_cpp(source, stdin="", timeout=5.0, max_events=500, max_output=8192, 
             "start_line": start_line}), encoding="utf-8")
         diags = parse_compiler(log_text)
         if timed_out:
-            diags.append(diag("compiler", "error", "compile-timeout", None, "The compiler took longer than %d seconds." % COMPILE_TIMEOUT))
+            diags.append(diag("compiler", "error", "compile-timeout", None, "The compiler took longer than %d seconds." % built.get("budget", COMPILE_TIMEOUT)))
         if built["exe"] is None:
             give_up_check()                          # the program does not compile: nothing to check
             errors = [d for d in diags if d["severity"] == "error"]
