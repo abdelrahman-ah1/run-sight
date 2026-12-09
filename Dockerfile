@@ -51,5 +51,7 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 # --proxy-headers: behind a load balancer the visitor's address (used for the per-visitor limits) comes from
 # X-Forwarded-For; set FORWARDED_ALLOW_IPS to the proxy's address. Behind Cloudflare, CODEVIZ_CLIENT_IP_HEADER is simpler
 # (backend/README.md). No access log: it would keep every visitor's address; the backend logs one line per run instead.
-# The graceful shutdown lets runs in progress finish (a C++ run takes at most 10 s, plus up to 20 s in the queue).
-CMD ["sh", "-c", "exec uvicorn backend.app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\" --no-access-log --no-server-header --timeout-graceful-shutdown 30"]
+# The graceful shutdown lets runs in progress finish: a C++ run takes at most 10 s, and its compile up to the 40 s
+# budget of cpp_trace.PRECOMPILED_COMPILE_TIMEOUT, plus the queue. Compose's stop_grace_period (deploy/compose.yaml)
+# is set just past this one, so a deploy cannot kill a run that is inside a slow compile.
+CMD ["sh", "-c", "exec uvicorn backend.app:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\" --no-access-log --no-server-header --timeout-graceful-shutdown 50"]
