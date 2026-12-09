@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCollectionLiterals, findSizeKnobs, findSizeLiterals, fitGrowth, modelName, readsInput, span, withCollection, withKnob, withSize } from '../src/growth';
+import { findCollectionLiterals, findSizeKnobs, findSizeLiterals, fitGrowth, fitLines, flatWork, knobLabel, lineClass, lineWhy, modelName, readsInput, span, withCollection, withKnob, withSize } from '../src/growth';
 
 describe('finding the input size in the source', () => {
   it('Python: the argument of a top-level call comes first; strings and comments are skipped', () => {
@@ -248,5 +248,44 @@ describe('the lines a loop runs over', () => {
   it('the menu label names the span, not just the head line', () => {
     const found = findSizeKnobs('for i in range(10):\n    print(i)\nprint("x")\n', 'python');
     expect(found[0].label).toBe('lines 1-2: 10 in for i in range(10):');
+  });
+});
+
+describe('measuring one line at a time, and a size that is not the input', () => {
+  const sizes = [4, 5, 6, 8, 10, 12, 16];
+  it('a line whose count multiplies by the same factor at every step is measured exponential', () => {
+    const points = sizes.map((n) => ({ n, work: Math.round(15 * 1.618 ** (n - 5)) }));
+    const [line] = fitLines([{ line: 2, points }]);
+    expect(lineClass(line)).toBe('exponential');
+    expect(lineWhy(line, 'lines')).toContain('for each +1 to n');
+    expect(lineWhy(line, 'lines')).toContain('at n = 4');
+  });
+  it('a line whose count never moves is constant, whatever the loop around it does', () => {
+    const [line] = fitLines([{ line: 7, points: sizes.map((n) => ({ n, work: 1 })) }]);
+    expect(lineClass(line)).toBe('constant');
+  });
+  it('a line that ran at fewer than four sizes gets no class, and says why', () => {
+    const [line] = fitLines([{ line: 4, points: [{ n: 1, work: 3 }, { n: 2, work: 4 }, { n: 3, work: 5 }] }]);
+    expect(lineClass(line)).toBeNull();
+    expect(lineWhy(line, 'lines')).toContain('too few to name a class');
+  });
+  it('the heaviest line comes first', () => {
+    const lines = fitLines([
+      { line: 3, points: sizes.map((n) => ({ n, work: 2 * n })) },
+      { line: 5, points: sizes.map((n) => ({ n, work: n * n })) },
+    ]);
+    expect(lines.map((l) => l.line)).toEqual([5, 3]);
+  });
+  it('work that does not move over the larger sizes is flat; work that grows is not', () => {
+    // Growing the base case of fib from `if n < 2` to `if n < 384` stops the recursion: 53 lines at n = 1, then 5 for
+    // every size after it, which is exactly the case that used to be drawn against a 2^n curve from the code.
+    const flat = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24].map((n) => ({ n, work: n < 5 ? 53 - 10 * n : 5 }));
+    expect(flatWork(flat)).toBe(true);
+    expect(flatWork(sizes.map((n) => ({ n, work: n * n })))).toBe(false);
+    expect(flatWork(sizes.slice(0, 3).map((n) => ({ n, work: 5 })))).toBe(false);   // too few sizes to tell
+  });
+  it('a knob is named the way the panel says it', () => {
+    const knobs = findSizeKnobs('def fib(n):\n    if n < 2:\n        return n\n\nanswer = fib(5)\n', 'python');
+    expect(knobLabel(knobs[0])).toBe('the number on line 5: answer = fib(5)');
   });
 });

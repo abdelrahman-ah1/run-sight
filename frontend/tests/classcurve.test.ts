@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { classCurve, describeCurve, parseShape, recordingPoint } from '../src/classcurve';
+import { classCurve, describeCurve, fitCurve, parseShape, recordingPoint } from '../src/classcurve';
+import { fitGrowth } from '../src/growth';
 import type { CurvePoint } from '../src/classcurve';
 import type { Trace, TraceEvent } from '../src/types';
 
 const at = (label: string, n: number) => Math.exp(parseShape(label)!.ln(n));
+
+describe('the curve the measurement gives', () => {
+  const sweep = (f: (n: number) => number) => [4, 6, 8, 10, 12, 16, 20, 24].map((n) => ({ n, work: f(n), from: 'sweep' as const }));
+  it('is the fitted shape, drawn through the points and labelled as a fit', () => {
+    const points = sweep((n) => n * n + 2 * n);
+    const curve = fitCurve(fitGrowth(points).best, points)!;
+    expect(curve.source).toBe('measured');
+    expect(curve.shape.label).toBe('n² (quadratic)');
+    expect(describeCurve(curve)).toContain('fitted to the counts measured one by one');
+    expect(describeCurve(curve)).toContain('every point sits on it');
+  });
+  it('an exponential is drawn over the sizes that ran, and the note gives the miss in proportion', () => {
+    const points = sweep((n) => 3 * 1.62 ** n);
+    const curve = fitCurve(fitGrowth(points).best, points)!;
+    expect(curve.shape.label).toMatch(/^exponential/);
+    expect(curve.at(20)).toBeGreaterThan(curve.at(10));
+    expect(describeCurve(curve)).toMatch(/every point sits on it|none of the points is more than \d+% off it/);
+  });
+  it('one size is not a curve', () => {
+    expect(fitCurve(fitGrowth(sweep((n) => n)).best, sweep((n) => n).slice(0, 1))).toBeNull();
+  });
+});
 const pts = (ns: number[], f: (n: number) => number, from: 'recording' | 'sweep' = 'sweep'): CurvePoint[] =>
   ns.map((n) => ({ n, work: f(n), from }));
 

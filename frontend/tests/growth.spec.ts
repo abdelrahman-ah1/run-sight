@@ -162,3 +162,26 @@ test('a program with nothing to vary says what it would need', async ({ page }) 
   await expect(page.getByTestId('growth-nosize')).toBeVisible();
   await expect(page.getByTestId('growth-run')).toBeDisabled();
 });
+
+// The case that started this refactor: the base case's 2 in `if n < 2` is a number in the code, so it is offered as a
+// size, but the work does not grow with it. The section must say that, instead of drawing a 2ⁿ curve from the code and
+// reporting the measured points as an astronomical multiple off it.
+test('a size that is not what the program grows with measures flat, and the section says so', async ({ page }) => {
+  test.setTimeout(120000);
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  await page.getByRole('button', { name: 'Explore recursion tree example' }).click();
+  await page.getByRole('tab', { name: 'Cost' }).click();
+  await page.getByTestId('growth-knobs-more').click();
+  await page.locator('.growth-knob').filter({ hasText: 'if n < 2' }).first().click();
+  await page.getByTestId('growth-run').click();
+  await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 90000 });
+  await expect(page.getByTestId('growth-flat')).toContainText('is not what this program grows with');
+  await expect(page.getByTestId('complexity-class')).toHaveText('constant');
+  await expect(page.getByTestId('complexity-measured')).toContainText('varying the number on line 2');
+  await expect(page.getByTestId('complexity-lines-flat')).toContainText('No line grew with the size');
+  await expect(page.getByTestId('complexity-check')).toContainText('the measurement says constant');
+  await expect(page.getByTestId('class-graph-svg')).toHaveAttribute('data-curve', 'measured');
+  // However many decades the counts span, the axis keeps at most five labels a side, so they never overlap.
+  expect(await page.getByTestId('class-graph-svg').locator('text.tick').count()).toBeLessThanOrEqual(12);
+  await page.getByTestId('complexity').screenshot({ path: `${SHOTS}/growth-flat-non-size.png` }).catch(() => {});
+});
