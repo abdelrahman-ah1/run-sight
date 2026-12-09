@@ -81,6 +81,15 @@ class Slots(unittest.TestCase):
         r = capture("obj = object()\n")
         self.assertTrue(node_of(r, "obj").get("opaque"))
 
+    def test_a_slotted_object_whose_fields_are_not_set_yet_is_empty_not_opaque(self):
+        # Before anything is assigned the object has a place to keep state and no state in it yet: it is empty, not
+        # opaque, so the viewer can still say the next line set the field for the first time.
+        r = capture('class Node:\n    __slots__ = ("value", "next")\nn = Node()\n')
+        self.assertEqual(r["status"], "ok")
+        node = node_of(r, "n")
+        self.assertEqual(node.get("fields"), {})
+        self.assertNotIn("opaque", node)
+
 
 class Shapes(unittest.TestCase):
     """The same mechanism, on the other shapes an object can take: a namedtuple, a plain class, and a subclass of a

@@ -91,22 +91,27 @@ def _slot_names(t):
 
 def _instance_fields(value, t):
     """An instance's own attributes: its __dict__ first, then whatever the class chain declares in __slots__. A slotted
-    class has no __dict__ at all, which is why its objects used to be opaque. None when it has neither."""
+    class has no __dict__ at all, which is why its objects used to be opaque. An empty list when the object has a place
+    to keep state but has not used it yet (a slotted class before __init__ assigns anything), so that object is empty
+    rather than opaque. None only when the class has neither a __dict__ nor any __slots__: then it has no state at all."""
     out = []
     try:
         data = object.__getattribute__(value, "__dict__")
     except (AttributeError, TypeError):
         data = None
+    slots = _slot_names(t)
+    if type(data) is not dict and not slots:
+        return None
     if type(data) is dict:
         out.extend((k, v) for k, v in data.items() if type(k) is str)
-    for name in _slot_names(t):
+    for name in slots:
         if any(k == name for k, _ in out):
             continue                   # a slot the instance also keeps in its __dict__: shown once
         try:
             out.append((name, object.__getattribute__(value, name)))
         except AttributeError:
             continue                   # a slot that was declared and never assigned
-    return out if out or type(data) is dict else None
+    return out
 
 
 FILENAME = "<visualized>"
@@ -289,6 +294,8 @@ class Encoder:
                             node["truncated"] = True
                             break
                         shown.setdefault(key[:1000], encode(item, depth + 1))
+                elif fields == [] and not node.keys() - {"type", "truncated"}:
+                    node["fields"] = {}   # a place to keep state with nothing in it yet: empty, not opaque
                 if not node.keys() - {"type", "truncated"}:
                     node["opaque"] = True
             return {"kind": "ref", "id": ref}
