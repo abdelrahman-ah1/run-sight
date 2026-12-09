@@ -157,13 +157,15 @@ class EdgeCases(unittest.TestCase):
         self.assertEqual([item["value"] for item in node["items"]], [0, 1, 2])
         self.assertEqual(node["length"], 3)
 
-    def test_deque_subclass_keeps_the_fields_path(self):
-        # Only the exact built-in is a queue: a subclass can override the order, so it keeps its own fields.
+    def test_deque_subclass_shows_its_items_and_its_own_fields(self):
+        # The items are read through deque's own iterator, so a subclass that overrides the order is still reported in
+        # the order the deque holds them, and its own attributes are shown beside them.
         result = capture("import collections\nclass Bag(collections.deque):\n    pass\nb = Bag([1, 2])\nb.note = 'mine'\n")
         self.assertEqual(result["status"], "ok")
         last = result["events"][-1]
         node = last["heap"][locals_of(last)["b"]["id"]]
-        self.assertNotIn("items", node)
+        self.assertEqual([item["value"] for item in node["items"]], [1, 2])
+        self.assertEqual(node["length"], 2)
         self.assertEqual(node["fields"]["note"]["value"], "mine")
 
     def test_stderr_and_eof(self):
