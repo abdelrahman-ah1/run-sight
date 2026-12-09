@@ -19,6 +19,96 @@ except ImportError:            # an interpreter without the C half: the standard
 
 FunctionType, BuiltinFunctionType, ModuleType = type(lambda: None), type(len), type(sys)
 
+_SLOT_SKIP = ("__dict__", "__weakref__")
+_STDLIB_MODULES = ("builtins", "_collections", "collections")   # where a trusted items() lives
+_SEQUENCE_BASES = (list, tuple, set, frozenset, deque)
+
+
+def _mapping_items(value, t):
+    """The entries of a mapping, read with a stdlib items() so a subclass's own items() (program code) never runs.
+
+    OrderedDict is why this is not a type check: it keeps its own order and its own items(), so it is read through its
+    own stdlib method, while a subclass that defines items() is read through the dict underneath it instead."""
+    for klass in type.__getattribute__(t, "__mro__"):
+        items = type.__getattribute__(klass, "__dict__").get("items")
+        if items is None:
+            continue
+        # A stdlib items() is a descriptor on the class that owns it; anything else is a function the program wrote.
+        if getattr(items, "__objclass__", None) is klass and klass.__module__ in _STDLIB_MODULES:
+            return items(value)
+        break                      # the class brings its own items(): never call it, read the dict underneath
+    return dict.items(value) if isinstance(value, dict) else None
+
+
+def _sequence_items(value, t):
+    """(iterator, length) of a list, tuple, set or deque, through the stdlib base class: a subclass's own __iter__ and
+    __len__ are program code and are not called. None when the object is not one of those."""
+    for base in _SEQUENCE_BASES:
+        if issubclass(t, base):
+            return base.__iter__(value), base.__len__(value)
+    return None
+
+
+def _record_fields(value, t):
+    """A namedtuple's fields by name: the names come from the class, the values through tuple.__getitem__."""
+    if not isinstance(value, tuple):
+        return None
+    try:
+        names = type.__getattribute__(t, "_fields")
+    except AttributeError:
+        return None
+    if type(names) is not tuple or not names or any(type(n) is not str for n in names):
+        return None
+    try:
+        return [(name, tuple.__getitem__(value, i)) for i, name in enumerate(names)]
+    except (IndexError, TypeError):
+        return None
+
+
+def _slot_names(t):
+    """Every name the class chain declares in __slots__, base first. Read from the types, never from the instance."""
+    names = []
+    try:
+        mro = type.__getattribute__(t, "__mro__")
+    except (AttributeError, TypeError):
+        return names
+    for klass in reversed(mro):
+        try:
+            slots = type.__getattribute__(klass, "__dict__").get("__slots__", ())
+        except (AttributeError, TypeError):
+            continue
+        if type(slots) is str:
+            slots = (slots,)
+        try:
+            iterator = iter(slots)
+        except TypeError:
+            continue
+        for name in iterator:
+            if type(name) is str and name not in _SLOT_SKIP and name not in names:
+                names.append(name)
+    return names
+
+
+def _instance_fields(value, t):
+    """An instance's own attributes: its __dict__ first, then whatever the class chain declares in __slots__. A slotted
+    class has no __dict__ at all, which is why its objects used to be opaque. None when it has neither."""
+    out = []
+    try:
+        data = object.__getattribute__(value, "__dict__")
+    except (AttributeError, TypeError):
+        data = None
+    if type(data) is dict:
+        out.extend((k, v) for k, v in data.items() if type(k) is str)
+    for name in _slot_names(t):
+        if any(k == name for k, _ in out):
+            continue                   # a slot the instance also keeps in its __dict__: shown once
+        try:
+            out.append((name, object.__getattribute__(value, name)))
+        except AttributeError:
+            continue                   # a slot that was declared and never assigned
+    return out if out or type(data) is dict else None
+
+
 FILENAME = "<visualized>"
 
 
@@ -150,6 +240,7 @@ class Encoder:
                     node["truncated"] = True
             elif t is dict:
                 node["entries"] = []
+                node["length"] = len(value)
                 for i, (key, item) in enumerate(value.items()):
                     if i == 40:
                         truncated.append("entries")
@@ -157,21 +248,48 @@ class Encoder:
                         break
                     node["entries"].append([encode(key, depth + 1), encode(item, depth + 1)])
             else:
-                # Bypass a user's __getattribute__, never call repr or properties.
-                try:
-                    fields = object.__getattribute__(value, "__dict__")
-                except (AttributeError, TypeError):
-                    fields = None
-                if type(fields) is dict:
+                # An object's state can sit in more than one place: mapping entries, sequence items, a namedtuple's
+                # named fields, and its own attributes (an instance __dict__ and __slots__ descriptors). Read every
+                # place that exists, each through stdlib code, and call the object opaque only when there is none.
+                entries = _mapping_items(value, t)
+                record = None if entries is not None else _record_fields(value, t)
+                sequence = None if entries is not None or record is not None else _sequence_items(value, t)
+                fields = _instance_fields(value, t)
+                if entries is not None:
+                    node["entries"] = []
+                    node["length"] = len(entries)
+                    for i, (key, item) in enumerate(entries):
+                        if i == 40:
+                            truncated.append("entries")
+                            node["truncated"] = True
+                            break
+                        node["entries"].append([encode(key, depth + 1), encode(item, depth + 1)])
+                elif record is not None:
                     node["fields"] = {}
-                    for i, (key, item) in enumerate(fields.items()):
+                    for i, (name, item) in enumerate(record):
                         if i == 40:
                             truncated.append("fields")
                             node["truncated"] = True
                             break
-                        if type(key) is str:
-                            node["fields"][key[:1000]] = encode(item, depth + 1)
-                else:
+                        node["fields"][name] = encode(item, depth + 1)
+                elif sequence is not None:
+                    node["items"] = []
+                    node["length"] = sequence[1]
+                    for i, item in enumerate(sequence[0]):
+                        if i == 40:
+                            truncated.append("items")
+                            node["truncated"] = True
+                            break
+                        node["items"].append(encode(item, depth + 1))
+                if fields:
+                    shown = node.setdefault("fields", {})
+                    for key, item in fields:
+                        if len(shown) >= 40:
+                            truncated.append("fields")
+                            node["truncated"] = True
+                            break
+                        shown.setdefault(key[:1000], encode(item, depth + 1))
+                if not node.keys() - {"type", "truncated"}:
                     node["opaque"] = True
             return {"kind": "ref", "id": ref}
 
