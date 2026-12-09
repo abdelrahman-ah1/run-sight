@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Trace } from '../types';
 import { lineCounts } from '../cost';
-import { checkCounts, parseComplexity } from '../complexity';
+import { agreementText, checkCounts, parseComplexity } from '../complexity';
 import type { Complexity } from '../complexity';
 import { classCurve, fitCurve, recordingPoint } from '../classcurve';
 import type { CurvePoint } from '../classcurve';
@@ -73,15 +73,7 @@ export function ComplexityPanel({ trace, sweep }: { trace: Trace; sweep: SweepRe
   }, [measured, curve, sized]);
 
   // What the code says, against what was measured. The code is the second opinion, never the answer.
-  const second = useMemo(() => {
-    if (!value || !measured) return null;
-    const said = measured.poor ? null : measured.best.model;
-    const where = value.refused?.line ? ` (line ${value.refused.line}: ${value.refused.reason})` : '';
-    if (!value.known) return `The code gives no class for this program${where}: the measurement above is the evidence.`;
-    if (!value.class) return null;
-    if (said === value.class) return `The code reads ${value.class} too: the measurement agrees with it.`;
-    return `The code reads ${value.class}, the measurement says ${said ?? 'no simple curve'}: over the sizes that ran, the counts are what the reader can rely on.`;
-  }, [value, measured]);
+  const second = useMemo(() => (value && measured ? agreementText(value, measured) : null), [value, measured]);
 
   return <section className="complexity" data-testid="complexity">
     <h3>Time complexity of {what} <Info label="About the complexity">Measured, not assumed: the program is rerun at growing
