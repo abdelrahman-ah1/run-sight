@@ -43,11 +43,24 @@ class PointersIntoArrays(unittest.TestCase):
         row = heap[loc["g"]["id"]]["items"][1]["id"]
         self.assertEqual((status, loc["p"]), ("ok", {"kind": "ref", "id": row, "cell": 2}))
 
-    def test_a_lone_value_keeps_its_own_box(self):
+    def test_a_lone_value_is_one_box_that_the_local_and_the_pointer_share(self):
         status, loc, heap = at_return("int main() {\n    int x = 7;\n    int* p = &x;\n    *p = 8;\n    return 0;\n}\n")
         self.assertEqual(status, "ok")
         self.assertNotIn("cell", loc["p"])
+        # The pointer's box is the local's box: the int is drawn once, not once as a value and once as an object.
+        self.assertEqual(loc["x"], {"kind": "ref", "id": loc["p"]["id"]})
+        self.assertEqual(len(heap), 1)
         self.assertEqual(heap[loc["p"]["id"]]["fields"]["value"]["value"], 8)
+
+    def test_a_cpp_reference_shares_the_box_of_the_value_it_refers_to(self):
+        status, loc, heap = at_return("int main() {\n    int x = 7;\n    int& r = x;\n    r = 9;\n    return 0;\n}\n")
+        self.assertEqual((status, loc["x"]), ("ok", {"kind": "ref", "id": loc["r"]["id"]}))
+        self.assertEqual(heap[loc["r"]["id"]]["fields"]["value"]["value"], 9)
+
+    def test_a_value_whose_address_was_never_taken_stays_a_plain_value(self):
+        status, loc, heap = at_return("int main() {\n    int x = 7;\n    int y = 8;\n    int* p = &y;\n    return 0;\n}\n")
+        self.assertEqual((status, loc["x"]), ("ok", {"kind": "scalar", "type": "int", "value": 7}))
+        self.assertEqual(loc["y"], {"kind": "ref", "id": loc["p"]["id"]})
 
 
 if __name__ == "__main__":

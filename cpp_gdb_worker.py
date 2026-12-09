@@ -342,6 +342,13 @@ LIB_ADAPTERS = {"std::queue", "std::stack", "std::priority_queue"}   # container
 KNOWN_TYPES = {}   # allocation serial -> gdb type last seen through a typed pointer
 
 
+def same_type(a, b):
+    """Whether two recorded type names name the same type, ignoring const and spacing: a pointer to a local and the
+    local itself must agree before the local is turned into a reference to the box the pointer made."""
+    norm = lambda t: " ".join(str(t).replace("const", " ").split())
+    return a is not None and b is not None and norm(a) == norm(b)
+
+
 def first_template_arg(text):
     depth = 0
     for i, ch in enumerate(text):
@@ -357,6 +364,7 @@ class Encoder:
         self.ids = {}          # identity key -> "oN"
         self.next_id = 0
         self.sps = []
+        self.local_addrs = []  # (frame depth, name, address, type) of scalar locals whose address could be taken
 
     def owner(self, addr):
         """(index, epoch) of the call-stack frame whose locals contain addr, so a reused stack slot gets a new ID."""
@@ -374,6 +382,7 @@ class Encoder:
         self.returned = None
         self.deferred = []     # pointers into the stack, resolved once this snapshot's arrays are known (into_array)
         self.arrays = []       # (start, count, element size, element type, node id) of every array node drawn
+        self.local_addrs = []  # a plain local a pointer can be taken to, so it can point at the box that pointer made
         out = []
         for depth, (name, line, bindings) in enumerate(frames):
             local = {}
@@ -385,6 +394,10 @@ class Encoder:
                     local[n] = {"kind": "opaque", "type": "uninitialised " + v.type_name}
                     continue
                 local[n] = self.value(v, 0)
+                if local[n].get("kind") == "scalar":
+                    addr = self.local_address(v)
+                    if addr is not None:
+                        self.local_addrs.append((depth, n, addr, pretty(str(v.type.unqualified()))))
             out.append({"depth": depth, "function": name, "line": line, "locals": local})
         if ret is not None:
             self.returned = ret()  # encoded now so any object it points to lands in this snapshot's heap
@@ -393,8 +406,41 @@ class Encoder:
                 nid, val, info, depth = self.queue.pop(0)
                 self.expand(nid, val, info, depth)
             self.resolve_deferred()
+        self.link_address_taken_locals(out)
         self.recover_orphans()
         return out
+
+    @staticmethod
+    def local_address(v):
+        """Where a local lives, when gdb can say: a pointer can only be taken to a variable with an address."""
+        try:
+            addr = v.address
+            if addr is None:
+                return None
+            return int(addr) if isinstance(addr, int) else int(addr.cast(gdb.lookup_type("unsigned long")))
+        except (AttributeError, gdb.error, TypeError, ValueError):
+            return None
+
+    def link_address_taken_locals(self, frames_out):
+        """`int a = 1; int* p = &a;`  The pointer made a box for a's memory, and a itself was still written as a plain
+        value, so the same int was drawn twice: once as the local's value and once as the box the pointer aims at.
+        The local becomes a reference to that one box instead, exactly as a struct local already is, so `a` and `p`
+        point at one box that changes in place. Nothing else about the local changes: a value whose address was never
+        taken keeps being a plain value."""
+        if not self.local_addrs or not self.heap:
+            return
+        by_addr = {}
+        for nid, node in self.heap.items():
+            try:
+                by_addr[int(node["address"], 16)] = nid
+            except (KeyError, TypeError, ValueError):
+                continue                                    # a node without an address (a library object) has none to match
+        for depth, name, addr, tname in self.local_addrs:
+            nid = by_addr.get(addr)
+            node = self.heap.get(nid) if nid else None
+            if node is None or same_type(node.get("type"), tname) is False:
+                continue
+            frames_out[depth]["locals"][name] = {"kind": "ref", "id": nid}
 
     def array_at(self, addr, target):
         """(node id, cell) of a drawn array whose cell `addr` is, with `target` as its element type; None otherwise."""
