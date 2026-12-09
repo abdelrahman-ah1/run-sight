@@ -16,6 +16,7 @@ import { Info } from './components/Info';
 // development page.
 const HAS_INTRO = typeof document !== 'undefined' && !!document.getElementById('intro');
 import { ExportMenu } from './components/ExportMenu';
+import { exportDiagramPng, printDiagram } from './exportdiagram';
 import { ExampleArt } from './components/ExampleArt';
 import { CARDS, EXAMPLES } from './examples';
 import { wantedExample } from './deeplink';
@@ -196,6 +197,22 @@ export function App() {
   }, [watches]);
   const removeWatch = useCallback((text: string) => setWatches((w) => w.filter((x) => x !== text)), []);
 
+  // Export the diagram itself: a PNG of the whole picture, or a vector PDF page sized to it. Both take the diagram's
+  // full size from its viewBox, so a scrolled or zoomed panel exports the whole diagram, not the part in view.
+  async function saveDiagram(kind: 'png' | 'pdf') {
+    setNotice('');
+    if (kind === 'png') {
+      const done = await exportDiagramPng(name);
+      setNotice(done.ok
+        ? `Exported ${done.name}: the whole diagram, ${done.width} by ${done.height} pixels (${done.scale}x), ${(done.bytes / 1048576).toFixed(2)} MiB.`
+        : done.reason);
+      return;
+    }
+    const opened = await printDiagram(name);
+    setNotice(opened.ok
+      ? `Opened a print window: the whole diagram on one page, ${Math.round(opened.page.pageWidth / 72 * 2.54)} by ${Math.round(opened.page.pageHeight / 72 * 2.54)} cm as vector. Choose "Save as PDF" there.`
+      : opened.reason);
+  }
   // Export: fetch the built viewer template, put the validated trace inside, download one .html file.
   async function exportSession() {
     if (!trace) return;
@@ -294,6 +311,8 @@ export function App() {
       <Replay trace={trace} key={loaded} simple={simple} breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint}
         watches={watches} onAddWatch={addWatch} onRemoveWatch={removeWatch} title={
         <span className="recording-name"><span className="recording-file">{name}</span>{!embedded && <ExportMenu note={SHARE_NOTICE} actions={[
+          { label: 'Diagram as PNG', what: 'The whole diagram at full size, as one picture to share.', run: () => void saveDiagram('png') },
+          { label: 'Diagram as PDF', what: 'The whole diagram on one vector page, for printing or a slide.', run: () => void saveDiagram('pdf') },
           { label: 'Export session (.html)', what: 'One file that replays offline in any browser, nothing to install.', run: () => void exportSession() },
           ...(gzipSupported() ? [
             { label: 'Save recording (.json.gz)', what: 'The recording itself, compressed. Open it here again with Open trace JSON.', run: () => void saveGz() },
