@@ -6,7 +6,7 @@ import type { Link, Scene } from '../structures';
 import type { Value } from '../types';
 import { FRAMES_W, FramesColumn, HEAP_TOP, layoutFrames } from './Frames';
 import { indexMarks } from '../indexmarks';
-import { buildStructureScene } from '../structureview';
+import { buildStructureScene, structureDecision } from '../structureview';
 import { namesFor } from '../changes';
 import type { IndexMark } from '../indexmarks';
 
@@ -51,7 +51,8 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
   // view is what you see and nothing ever disappears from the canvas.
   const [structView, setStructView] = useState(false);
-  const structScene = useMemo(() => (structView ? buildStructureScene(event) : null), [structView, event]);
+  const struct = useMemo(() => (structView ? structureDecision(event) : null), [structView, event]);
+  const structScene = useMemo(() => (struct ? buildStructureScene(event) : null), [struct, event]);
   const scene = structScene ?? memoryScene;
   const prevScene = structView ? undefined : memoryPrevScene;
   // UI step 4: hover linking. Pointing at a variable row or at an object highlights the object, every variable row that
@@ -217,9 +218,10 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
     </g>;
   };
   const adjGroups = scene.adjGroups ?? [];
-  return <section className="panel structures" aria-label="Structures">
+  return <section className="panel structures" aria-label="Structures" data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
     <div className="structures-head"><h2>Structures <small>{structScene
-      ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges`
+      ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
+      : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
       : 'every captured object: lists, arrays, and object cards'}</small></h2>
       <div className="zoom-bar" role="group" aria-label="Zoom and pan the diagram">
         <button type="button" aria-label="Pan left" onClick={() => pan(-240, 0)}>←</button><button type="button" aria-label="Pan up" onClick={() => pan(0, -160)}>↑</button>
@@ -270,7 +272,8 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
             {tag && <Tag names={tag}/>}
             <g key={m ? `${m}${event.step}` : 's'} className={m}>
               <rect className={`node-box card-box${node.freed ? ' freed' : ''}`} width={b.w} height={b.h} rx="10"/>
-              <text className="card-head" x="8" y="17">{clipText(`${id} ${node.type}`, 17)}{node.freed ? ' (freed)' : ''}</text>
+              <text className="card-head" x="8" y="17">{clipText(b.head ?? `${id} ${node.type}`, 17)}{node.freed ? ' (freed)' : ''}</text>
+              {b.corner && <text className="card-corner" data-testid={`corner-${id}`} x={b.w - 7} y="16" textAnchor="end">{b.corner}</text>}
               <line className="node-divider" x1="0" x2={b.w} y1={CARD.head - 4} y2={CARD.head - 4} />
               {rows.map((r, i) => { const isRef = r.value?.kind === 'ref', ok = isRef && !!scene.boxes[(r.value as { id: string }).id];
                 return <g key={i} className="card-row">

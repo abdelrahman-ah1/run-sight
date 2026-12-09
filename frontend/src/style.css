@@ -264,6 +264,7 @@ footer { color:var(--muted); font-size:11px; border-top:1px solid var(--line); m
 .zoom-bar output { min-width:44px; text-align:center; font-size:.8rem; color:var(--muted); }
 .structure-scroll:active { cursor:grabbing; }
 .card-head { fill:var(--ink); font:600 12px var(--mono); }
+.card-corner { fill:var(--muted); font:400 10px var(--mono); }
 .card-label { fill:var(--muted); font:11px var(--mono); }
 .card-value { fill:var(--ink); font:11px var(--mono); }
 .card-value.note { fill:var(--muted); font-style:italic; }

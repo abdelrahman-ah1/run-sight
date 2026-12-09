@@ -1,6 +1,6 @@
 // The structure view: which pointers make a tree, and what the drawing says. Pure rules, no browser.
 import { describe, expect, it } from 'vitest';
-import { buildStructureScene, structRows, SV, treeSpec } from '../src/structureview';
+import { buildStructureScene, decisionOf, structRows, SV, treeSpec } from '../src/structureview';
 
 const ref = (id: string) => ({ kind: 'ref', id });
 const num = (v: number) => ({ kind: 'scalar', type: 'int', value: v });
@@ -52,9 +52,29 @@ describe('what counts as a structure', () => {
 });
 
 describe('what the drawing says', () => {
-  it('shows the data fields on the node and leaves the pointer fields to the edges', () => {
-    const rows = structRows(tn(2, 'o2', null) as any, ['left', 'right']);
-    expect(rows.map((r) => r.label)).toEqual(['val', 'prio', 'sz']);
+  it('leads with the key and shows only the fields this step touched', () => {
+    const node = tn(2, 'o2', null) as any;
+    expect(structRows(node, ['left', 'right']).map((r) => r.label)).toEqual(['val']);          // nothing touched: the key alone
+    expect(structRows(node, ['left', 'right'], new Set(['sz'])).map((r) => r.label)).toEqual(['val', 'sz']);
+    // prio is a field the line can touch, so it appears only then, and in field order after the key.
+    expect(structRows(node, ['left', 'right'], new Set(['prio', 'sz'])).map((r) => r.label)).toEqual(['val', 'prio', 'sz']);
+  });
+
+  it('shows a pointer slot the line touched only when it is empty, because a live one is already an edge', () => {
+    const node = tn(2, 'o2', null) as any;
+    // left points at o2 (an edge), right is None: touching left adds no row, touching right adds "right None".
+    expect(structRows(node, ['left', 'right'], new Set(['left'])).map((r) => r.label)).toEqual(['val']);
+    const rightRow = structRows(node, ['left', 'right'], new Set(['right']));
+    expect(rightRow.map((r) => r.label)).toEqual(['val', 'right']);
+    expect(rightRow[1].value).toEqual({ kind: 'scalar', type: 'NoneType', value: null });
+  });
+
+  it('puts the id in the corner and the type at the head of the card', () => {
+    const heap = { o1: tn(2, 'o2', 'o3'), o2: tn(1, null, null), o3: tn(3, null, null) };
+    const s = buildStructureScene(ev(heap, { root: ref('o1') }))!;
+    expect(s.boxes.o1.head).toBe('TreapNode');
+    expect(s.boxes.o1.corner).toBe('o1');
+    expect((s.boxes.o1.rows ?? []).map((r) => r.label)).toEqual(['val']);   // no line touched anything in this synthetic step
   });
 
   it('puts the root on top, children below, and draws one plain edge per child', () => {
@@ -90,5 +110,80 @@ describe('what the drawing says', () => {
     const last = s.boxes[`o${SV.maxRows}`];                                      // the deepest drawn node says what it hides
     expect((last.rows ?? []).some((r) => /below/.test(r.note ?? ''))).toBe(true);
     expect(Object.keys(s.boxes)).toHaveLength(s.cards.length);
+  });
+});
+
+// A record with the fields given, so a test can name them whatever it likes.
+const rec = (type: string, fields: Record<string, any>) => ({ type, fields });
+
+describe('names as a secondary signal', () => {
+  it('decides by the shape alone when two pointer fields reach the same type, whatever the names are', () => {
+    const heap = { o1: rec('Thing', { f1: ref('o2'), f2: ref('o3') }), o2: rec('Thing', { f1: nil, f2: nil }), o3: rec('Thing', { f1: nil, f2: nil }) };
+    const spec = treeSpec(ev(heap, { root: ref('o1') }))!;
+    expect(spec.decision.by).toBe('shape');                       // meaningless field names still get the tree
+    expect(spec.kids.get('o1')).toEqual(['o2', 'o3']);
+  });
+
+  it('calls a single pointer field next a chain, not a tree', () => {
+    const heap = { o1: rec('Node', { val: num(1), next: ref('o2') }), o2: rec('Node', { val: num(2), next: nil }) };
+    const e = ev(heap, { head: ref('o1') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('name:field:next');
+  });
+
+  it('draws a spine as a tree when a second declared slot is always null and the field is a child slot', () => {
+    // left is the only field ever used, right is declared but always None: the shape cannot tell a spine from a chain.
+    const heap = { o1: rec('Node', { val: num(1), left: ref('o2'), right: nil }), o2: rec('Node', { val: num(2), left: ref('o3'), right: nil }),
+      o3: rec('Node', { val: num(3), left: nil, right: nil }) };
+    const spec = treeSpec(ev(heap, { root: ref('o1') }))!;
+    expect(spec.decision.by).toBe('name:field:left');
+    expect(spec.decision.signals).toContain('null:right');
+    expect(spec.kids.get('o1')).toEqual(['o2']);
+  });
+
+  it('leaves the same spine on the memory view when nothing names it', () => {
+    const heap = { o1: rec('Thing', { a: ref('o2'), b: nil }), o2: rec('Thing', { a: ref('o3'), b: nil }), o3: rec('Thing', { a: nil, b: nil }) };
+    const e = ev(heap, { root: ref('o1') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('shape:single-field');
+  });
+
+  it('takes a type name as the signal when the fields say nothing', () => {
+    const heap = { o1: rec('TreeNode', { a: ref('o2'), b: nil }), o2: rec('TreeNode', { a: ref('o3'), b: nil }), o3: rec('TreeNode', { a: nil, b: nil }) };
+    const spec = treeSpec(ev(heap, { root: ref('o1') }))!;
+    expect(spec.decision.by).toBe('name:type:TreeNode');
+  });
+
+  it('drops a back pointer by its name and draws the tree, keeping parent out of the edges', () => {
+    const heap = { o1: rec('Node', { key: num(5), left: ref('o2'), right: ref('o4'), parent: nil }),
+      o2: rec('Node', { key: num(3), left: ref('o3'), right: nil, parent: ref('o1') }),
+      o3: rec('Node', { key: num(1), left: nil, right: nil, parent: ref('o2') }),
+      o4: rec('Node', { key: num(8), left: nil, right: nil, parent: ref('o1') }) };
+    const spec = treeSpec(ev(heap, { root: ref('o1') }))!;
+    expect(spec.decision.by).toBe('shape');
+    expect(spec.decision.signals).toContain('back:parent');
+    expect(spec.kids.get('o1')).toEqual(['o2', 'o4']);             // children come from left and right, never from parent
+    expect(spec.kids.get('o2')).toEqual(['o3']);
+  });
+
+  it('does not call a doubly linked list a tree, even though two pointer fields are live', () => {
+    const heap = { o1: rec('Item', { v: num(1), next: ref('o2'), prev: nil }), o2: rec('Item', { v: num(2), next: nil, prev: ref('o1') }) };
+    const e = ev(heap, { head: ref('o1') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('name:chain-pair');
+  });
+
+  it('does not let left and right rescue a shared child: a name never overrides the shape', () => {
+    const heap = { o1: tn(2, 'o2', 'o3'), o2: tn(1, null, null), o3: tn(3, 'o2', null) };
+    const e = ev(heap, { root: ref('o1') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('shape:shared');
+  });
+
+  it('records the signals behind the call so a wrong shape can be traced to a name', () => {
+    const heap = { o1: rec('Node', { key: num(5), left: ref('o2'), right: nil, parent: nil }),
+      o2: rec('Node', { key: num(3), left: ref('o3'), right: nil, parent: ref('o1') }), o3: rec('Node', { key: num(1), left: nil, right: nil, parent: ref('o2') }) };
+    const d = decisionOf(ev(heap, { root: ref('o1') }))!;
+    expect(d.signals).toEqual(['type:Node', 'fields:left', 'back:parent', 'null:right']);
   });
 });

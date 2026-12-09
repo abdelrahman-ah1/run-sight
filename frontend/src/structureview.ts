@@ -3,12 +3,15 @@
 // Pure: no React, no DOM. One snapshot in, one Scene out (the same shape the memory view draws), or null when the
 // pointers do not make a structure, in which case the canvas keeps the memory view it draws today.
 //
-// The rule is the pointer shape, never a type name:
-//   * a type whose objects hold two or more pointer fields (a pointer to an object of that type, or a null that could
-//     hold one) can branch, so it is a candidate;
-//   * the members are the objects of that type reachable from a variable through those fields;
-//   * if every member has at most one parent inside that set and nothing is reached twice, it is a tree and gets a
-//     tidy top-down layout. Anything else (a cycle, a shared child) is not drawn by this view yet and falls back.
+// The pointer shape decides. Names are a secondary signal, used only where the shape leaves the question open, and every
+// call records which signal decided it, so a wrong shape can be traced to a name instead of guessed at:
+//   * two or more live pointer fields that reach this same type, forming a tree -> the shape decides.
+//   * one live field, with a second declared pointer slot that is always null -> the names decide, because the shape
+//     cannot tell a spine from a chain: left/right/child says a tree with one child, next/prev says a chain.
+//   * a cycle that only exists because of a back pointer (parent, prev) -> the name says it points back, the field is
+//     dropped, and the rest goes through the same tree test.
+//   * a name that contradicts the shape (next and prev both live, a shared child under left/right) -> no structure, the
+//     memory view stays. Names never decide alone and never override a shape that already answers the question.
 // Nothing here reads or changes trace snapshots.
 import type { HeapNode, TraceEvent, Value } from './types';
 import { CARD } from './structures';
@@ -18,6 +21,19 @@ import type { Box, CardRow, Link, Scene } from './structures';
 // The cut is where a tree stops fitting on one screen and a half at 100% (about 8 rows of 150 units), not at the panel's
 // own height: a five-node treap must never be cut, and the canvas scrolls for the rest.
 export const SV = { slot: CARD.w + 40, rowGap: 56, pad: 28, maxRows: 8, minMembers: 3 };
+
+// The identifier names, used only as evidence when the shape is ambiguous. Nothing here is required to be a name: code
+// with meaningless field names still gets its tree, as long as the pointer shape says so.
+export const NAMES = {
+  tree: ['left', 'right', 'l', 'r', 'child', 'children', 'kid', 'kids'],
+  chain: ['next', 'prev', 'succ', 'pred', 'link', 'tail', 'first'],
+  back: ['parent', 'prev', 'up', 'father', 'back', 'owner'],
+};
+export const isTreeType = (t: string) => /tree|node|leaf/i.test(t) && !/list|chain|queue|stack/i.test(t);
+export const isChainType = (t: string) => /list|chain|queue|stack/i.test(t);
+
+// How one type's shape was decided, so a wrong call names the signal that made it.
+export interface Decision { type: string; shape: 'tree' | 'chain' | 'none'; by: string; signals: string[] }
 
 const isRec = (n: HeapNode) => !!n.fields && !n.opaque && !n.freed && !n.items && !n.entries;
 const refId = (v: Value | undefined) => (v && v.kind === 'ref' ? v.id : null);
@@ -34,6 +50,7 @@ export interface StructureTree {
   parentOf: Map<string, string>;
   fieldOf: Map<string, string>;     // the field on the parent that names this child
   ptrFields: string[];              // the type's pointer field names, in field order
+  decision: Decision;
 }
 
 // Heap ids a variable in any frame points at: a structure has to be reachable from the program, not only from other objects.
@@ -43,17 +60,38 @@ export function namedRefs(event: TraceEvent): Set<string> {
   return out;
 }
 
-// The tree this snapshot builds, or null. The largest candidate wins when a program has more than one.
-export function treeSpec(event: TraceEvent): StructureTree | null {
+// Every type's decision for one snapshot, and the tree it builds if any. The largest tree wins when a program has more
+// than one; the decisions of the types that lost are kept so the log names a signal for each.
+export function structureDecision(event: TraceEvent): { spec: StructureTree | null; decisions: Decision[] } {
   const heap = event.heap, named = namedRefs(event), byType = new Map<string, string[]>();
   for (const [id, n] of Object.entries(heap)) if (isRec(n)) (byType.get(n.type) ?? byType.set(n.type, []).get(n.type)!).push(id);
+  const decisions: Decision[] = [];
   let best: StructureTree | null = null;
   for (const [type, ids] of byType) {
-    const inType = new Set(ids), ptrFields: string[] = [];
-    for (const id of ids) for (const k of pointerFields(heap[id])) if (!ptrFields.includes(k)) ptrFields.push(k);
-    // Keep only the fields that actually hold this same type somewhere: two unrelated pointer fields are not a tree.
-    const edgeFields = ptrFields.filter((k) => ids.some((id) => { const t = refId(heap[id].fields?.[k]); return t !== null && inType.has(t); }));
-    if (edgeFields.length < 2) continue;                              // one same-type pointer is a chain, not a branch
+    const inType = new Set(ids), declared: string[] = [];
+    for (const id of ids) for (const k of pointerFields(heap[id])) if (!declared.includes(k)) declared.push(k);
+    const live = declared.filter((k) => ids.some((id) => { const t = refId(heap[id].fields?.[k]); return t !== null && inType.has(t); }));
+    const dead = declared.filter((k) => !live.includes(k));
+    if (!live.length) continue;                                       // nothing of its own type: not a structure
+    const decide = (shape: Decision['shape'], by: string, signals: string[]) => { decisions.push({ type, shape, by, signals }); };
+    // A back pointer makes a tree look cyclic. It is dropped only when another live field remains, and only because its
+    // name says it points the other way: the shape alone cannot know which of two fields is the parent.
+    const fwd = live.filter((k) => !NAMES.back.includes(k)), back = live.filter((k) => NAMES.back.includes(k));
+    const edgeFields = fwd.length ? fwd : live;
+    const signals = [`type:${type}`, `fields:${edgeFields.join('+')}`, ...(back.length ? [`back:${back.join('+')}`] : []), ...(dead.length ? [`null:${dead.join('+')}`] : [])];
+    // A shape that branches but is really a two-way chain: next and prev both live. Checked before a back pointer is
+    // dropped, because prev is exactly the field that would be dropped.
+    if (live.length >= 2 && live.every((k) => NAMES.chain.includes(k))) { decide('chain', 'name:chain-pair', signals); continue; }
+    let by = edgeFields.length >= 2 ? 'shape' : '';
+    if (!by) {
+      // One live field: the shape cannot tell a spine from a chain. Names may answer, and only when the type declares a
+      // second pointer slot that could have held a child (otherwise a lone `left` is still a chain, not a tree).
+      const k = edgeFields[0];
+      const named = NAMES.tree.includes(k) ? `field:${k}` : isTreeType(type) ? `type:${type}` : '';
+      if (named && declared.length >= 2 && !NAMES.chain.includes(k)) by = `name:${named}`;
+      else if (NAMES.chain.includes(k) || isChainType(type)) { decide('chain', `name:${NAMES.chain.includes(k) ? `field:${k}` : `type:${type}`}`, signals); continue; }
+      else { decide('none', 'shape:single-field', signals); continue; }
+    }
     // parent of each object inside the type (first field wins, field order is the program's own order)
     const parent = new Map<string, string>();
     for (const id of ids) for (const k of edgeFields) { const t = refId(heap[id].fields?.[k]); if (t !== null && inType.has(t) && !parent.has(t)) parent.set(t, id); }
@@ -61,7 +99,7 @@ export function treeSpec(event: TraceEvent): StructureTree | null {
     // node deep inside the structure (a function working on a subtree), so a named node with a parent climbs to its top.
     const top = (id: string): string => { let cur = id, guard = 0; while (parent.has(cur) && guard++ < 64) cur = parent.get(cur)!; return cur; };
     const named_ = ids.filter((id) => named.has(id));
-    if (!named_.length) continue;                                     // no variable reaches it: leave it to the memory view
+    if (!named_.length) { decide('none', 'shape:unnamed', signals); continue; }   // no variable reaches it: memory view
     const roots = [...new Set(named_.map(top))];
     const kids = new Map<string, string[]>(), parentOf = new Map<string, string>(), fieldOf = new Map<string, string>();
     const order: string[] = [], seen = new Set<string>(roots), q = [...roots];
@@ -78,17 +116,44 @@ export function treeSpec(event: TraceEvent): StructureTree | null {
       }
       kids.set(id, cs);
     }
-    if (shared || order.length < SV.minMembers) continue;             // not a tree: this view does not draw it yet
-    const cand: StructureTree = { type, ids: order, roots: roots.filter((r) => !parentOf.has(r)), kids, parentOf, fieldOf, ptrFields: edgeFields };
+    // A name never overrides the shape: a shared child under left/right is still not a tree.
+    if (shared) { decide('none', by.startsWith('name') ? 'name-contradicted:shared' : 'shape:shared', signals); continue; }
+    if (order.length < SV.minMembers) { decide('none', `${by}:too-small`, signals); continue; }
+    const cand: StructureTree = { type, ids: order, roots: roots.filter((r) => !parentOf.has(r)), kids, parentOf, fieldOf, ptrFields: edgeFields,
+      decision: { type, shape: 'tree', by, signals } };
+    decisions.push(cand.decision);
     if (!best || cand.ids.length > best.ids.length) best = cand;
   }
-  return best;
+  return { spec: best, decisions };
 }
 
-// What a structure node shows: its data fields. Pointer fields are drawn as the edges, not repeated as rows.
-export function structRows(n: HeapNode, ptrFields: readonly string[]): CardRow[] {
+// The tree this snapshot builds, or null.
+export function treeSpec(event: TraceEvent): StructureTree | null {
+  return structureDecision(event).spec;
+}
+
+// The decision that decided this snapshot's canvas: the tree's, or the first candidate's when nothing was drawn. This is
+// what the panel shows beside the drawing, so a wrong shape can be traced to a signal instead of guessed at.
+export function decisionOf(event: TraceEvent): Decision | null {
+  const { spec, decisions } = structureDecision(event);
+  return spec ? spec.decision : decisions[0] ?? null;
+}
+
+// What a structure node shows: the key, and only the fields this step's line read or wrote on that node.
+// A live pointer is drawn as an edge, so it is not repeated as a row; a pointer slot the line touched that is empty right
+// now does stay visible (left None), because that is what the line saw. Everything else is in the Heap panel.
+export const MAIN_FIELDS = ['val', 'value', 'data', 'key', 'name', 'label'];
+export function structRows(n: HeapNode, ptrFields: readonly string[], touched: ReadonlySet<string> = new Set()): CardRow[] {
+  const all = Object.entries(n.fields ?? {});
+  const data = all.filter(([k, v]) => !ptrFields.includes(k) && v.kind !== 'ref');
+  const main = data.find(([k]) => MAIN_FIELDS.includes(k)) ?? data[0];
   const rows: CardRow[] = [];
-  for (const [k, v] of Object.entries(n.fields ?? {})) if (!ptrFields.includes(k)) rows.push({ label: k, value: v });
+  for (const [k, v] of all) {
+    if (main && k === main[0]) { rows.push({ label: k, value: v }); continue; }   // the key is always on the card
+    if (!touched.has(k)) continue;                                                // otherwise only what this line touched
+    if (v.kind === 'ref') continue;                                               // a live pointer is an edge, not a row
+    rows.push({ label: k, value: v });
+  }
   return rows;
 }
 
@@ -97,6 +162,7 @@ export interface TreeBox { id: string; x: number; y: number; w: number; h: numbe
 // Tidy top-down layout: leaves take the next slot in order, a parent sits over the middle of its children, one row per
 // depth. Depth is cut where the panel runs out; the caller marks the cut on the parent.
 export function treeLayout(spec: StructureTree, heap: Record<string, HeapNode>, maxRows = 3): { boxes: TreeBox[]; hidden: number } {
+  // Heights only need a lower bound here; buildStructureScene sets each card's real height from its rows.
   const rows = new Map(spec.ids.map((id) => [id, structRows(heap[id], spec.ptrFields)]));
   const depthOf = new Map<string, number>();
   const depth = (id: string): number => (spec.parentOf.has(id) ? 1 + depth(spec.parentOf.get(id)!) : 0);
@@ -131,14 +197,19 @@ export function buildStructureScene(event: TraceEvent): Scene | null {
   const { boxes: tb } = treeLayout(spec, heap, SV.maxRows);
   const boxes: Record<string, Box> = {}, cards: string[] = [], links: Link[] = [], tags: Record<string, string[]> = {};
   const drawnIds = new Set(tb.map((b) => b.id));
+  // The fields this step's line read or wrote, per object: the same access marks the "what this step did" panel uses.
+  const touchedOf = new Map<string, Set<string>>();
+  for (const m of event.accesses ?? []) if (m.field) (touchedOf.get(m.id) ?? touchedOf.set(m.id, new Set()).get(m.id)!).add(m.field);
   for (const b of tb) {
-    const rows = structRows(heap[b.id], spec.ptrFields);
+    const rows = structRows(heap[b.id], spec.ptrFields, touchedOf.get(b.id) ?? new Set());
     const cutKids = (spec.kids.get(b.id) ?? []).filter((c) => !drawnIds.has(c));
     if (cutKids.length) {
       const below = cutKids.reduce((s, c) => s + 1 + (spec.kids.get(c)?.length ?? 0), 0);
       rows.push({ label: '', value: null, note: `+${below} below (Heap panel)` });
     }
-    boxes[b.id] = { id: b.id, kind: 'card', x: b.x, y: b.y, w: b.w, h: CARD.head + rows.length * CARD.row + CARD.pad, lane: -1, rows };
+    // The id moves to a small corner label so the card leads with the type, and the Heap panel can still be matched to it.
+    boxes[b.id] = { id: b.id, kind: 'card', x: b.x, y: b.y, w: b.w, h: CARD.head + rows.length * CARD.row + CARD.pad, lane: -1, rows,
+      head: heap[b.id].type, corner: b.id };
     cards.push(b.id);
   }
   // Variable names that point at a node, so the root says what it is.
@@ -161,5 +232,6 @@ export function buildStructureScene(event: TraceEvent): Scene | null {
   const members = new Set(spec.ids);
   const undrawn = Object.entries(heap).filter(([id]) => !members.has(id)).map(([id, n]) => ({ id, type: n.type }));
   const maxX = Math.max(...tb.map((b) => b.x + b.w), 0) + SV.pad, maxY = Math.max(...tb.map((b) => b.y + b.h), 0) + SV.pad;
-  return { lanes: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, width: Math.max(maxX, 360), height: Math.max(maxY, 240) };
+  return { lanes: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, decision: spec.decision.by,
+    width: Math.max(maxX, 360), height: Math.max(maxY, 240) };
 }

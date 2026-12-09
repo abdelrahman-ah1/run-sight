@@ -15,7 +15,9 @@ export interface Box {
   id: string; kind: 'node' | 'array' | 'card'; x: number; y: number; w: number; h: number; lane: number;
   mainH?: number; rec?: boolean; vertex?: boolean; circle?: boolean; stack?: boolean; queue?: boolean;
   matrix?: { rows: string[]; cols: number }   // a 2D array drawn as one grid: the row arrays' ids, top to bottom, and the width
-  rows?: CardRow[];                 // a card's rows, when a view decides them itself (the structure view shows data fields only)
+  rows?: CardRow[];                 // a card's rows, when a view decides them itself (the structure view shows the key and what this line touched)
+  head?: string;                    // what leads the card (a structure node leads with its type; the id becomes the corner label)
+  corner?: string;                  // a small label in the card's top-right corner
 }
 // An arrow from one box (and, for arrays, one cell) to another drawn box.
 export interface Link { from: string; cell?: number; to: string; port?: { x: number; y: number };
@@ -86,6 +88,7 @@ export interface Scene {
   cards: string[];                  // ids drawn as general object cards
   undrawn: { id: string; type: string }[]; // heap objects this view does not draw (see the Heap panel)
   width: number; height: number;
+  decision?: string;                // the structure view: which signal decided this step's shape (shape, name:field:left, ...)
 }
 
 export const ARRAY_TYPES = ['list', 'tuple', 'array', 'std::vector', 'std::array', 'std::bitset', 'deque', 'std::queue', 'std::stack', 'std::priority_queue']; // M5 adds the two C++ kinds; M6 adds the queue/stack families
