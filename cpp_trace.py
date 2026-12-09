@@ -554,6 +554,66 @@ def _compiler_id(gpp):
 PCH_FILE_BYTES = 1024 ** 3    # a precompiled <bits/stdc++.h> is about 100-250 MB (with -g and the sanitizers), over the usual 16 MB cap
 
 
+def _mount_type(path):
+    """The type of the filesystem mounted at or above `path` ("tmpfs", "ext4", ...), read from /proc/self/mounts;
+    None when that cannot be read."""
+    best, kind = "", None
+    try:
+        with open("/proc/self/mounts", encoding="utf-8") as mounts:
+            for line in mounts:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                point = parts[1].replace("\\040", " ")
+                if (str(path) == point or str(path).startswith(point.rstrip("/") + "/")) and len(point) >= len(best):
+                    best, kind = point, parts[2]
+    except OSError:
+        return None
+    return kind
+
+
+def pch_memory_dir():
+    """The folder the precompiled header is read from: a memory filesystem beside the volume that keeps it. On the
+    server the build cache is a volume and /tmp is tmpfs, and reading the 120 MB .gch off the volume was 12 s of a 15 s
+    first C++ run (measured on runsight.tech, Dec 9 2026). None when there is no memory folder to gain from - a
+    developer's machine, where /tmp is the same filesystem as the cache, or Windows - and the volume's copy is read
+    directly, exactly as before."""
+    if NATIVE_WINDOWS or not hasattr(os, "getuid"):
+        return None
+    cache = build_cache_dir()
+    if cache is None:
+        return None
+    folder = Path(tempfile.gettempdir()) / ("codeviz-pch-%d" % os.getuid())
+    try:
+        if os.stat(folder.parent).st_dev == os.stat(cache).st_dev:     # one filesystem: a copy would be read off the same disk
+            return None
+    except OSError:
+        return None
+    return folder if _mount_type(folder.parent) == "tmpfs" else None
+
+
+def pch_in_memory(folder, gch):
+    """Put stdc++.h and its precompiled stdc++.h.gch in the memory folder and return that folder; `folder` itself when
+    there is no memory folder or the copy fails, so the build falls back to the volume's copy. The copy keeps the
+    header's modification time, which is what g++ compares to decide the precompiled form still matches it."""
+    memory = pch_memory_dir()
+    if memory is None:
+        return folder
+    target = memory / folder.name
+    copy = target / "stdc++.h.gch"
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        if copy.exists() and copy.stat().st_size == gch.stat().st_size and copy.stat().st_mtime_ns >= gch.stat().st_mtime_ns:
+            return target                                              # already there, from this start or the last run
+        shutil.copy2(folder / "stdc++.h", target / "stdc++.h")        # g++ looks for the .gch beside the header it is given
+        tmp = target / ("stdc++.h.gch.%d.tmp" % os.getpid())
+        shutil.copy2(gch, tmp)
+        os.replace(tmp, copy)
+        return target
+    except OSError:
+        return folder
+
+
 def pch_flags(kind):
     """The flags a precompiled header must share with the builds that use it: everything but the -include of prelude.h
     and the link options (-static, -fuse-ld: the header is the same with or without them)."""
@@ -571,7 +631,8 @@ def pch_flags(kind):
 def precompiled_stdcxx(gpp, kind, env):
     """The folder holding stdc++.h and its precompiled stdc++.h.gch for this compiler and kind, made on first use;
     None without a cache folder or when it fails. Takes no request's cancel token: the header is shared by every run,
-    so a visitor who gives up must not throw away a build of 10-20 s that the next visitor needs too."""
+    so a visitor who gives up must not throw away a build of 10-20 s that the next visitor needs too. The header is
+    built and kept on the volume and read from memory when there is one (pch_in_memory)."""
     cache = build_cache_dir()
     if cache is None:
         return None
@@ -585,7 +646,7 @@ def precompiled_stdcxx(gpp, kind, env):
             fcntl.flock(lock, fcntl.LOCK_EX)
             failed = folder / "failed"
             if gch.exists():
-                return folder
+                return pch_in_memory(folder, gch)
             if failed.exists():
                 return None
             (folder / "stdc++.h").write_text("#include <bits/stdc++.h>\n", encoding="utf-8")
@@ -595,7 +656,7 @@ def precompiled_stdcxx(gpp, kind, env):
                                                       file_bytes=PCH_FILE_BYTES)
             if code == 0 and not timed_out and reason is None:
                 os.replace(folder / "stdc++.h.gch.tmp", gch)
-                return folder
+                return pch_in_memory(folder, gch)
             if reason is None and not timed_out:
                 failed.write_text(str(code))           # this compiler cannot: do not try again on every run
             return None
