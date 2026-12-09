@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parseTrace } from '../src/parseTrace';
 import type { HeapNode, TraceEvent, Value } from '../src/types';
-import { sceneCache, buildScenes, changedBetween, laneSummary, linkPath, GEOM, cardRows, matrixSpec } from '../src/structures';
+import { sceneCache, buildScenes, changedBetween, laneSummary, linkPath, GEOM, cardRows, matrixSpec, VALUE, VALUE_ROW_H, valueBandH, valueBoxes, valueRowsOf } from '../src/structures';
 const load = (name: string) => parseTrace(readFileSync(new URL(`../public/examples/${name}.trace.json`, import.meta.url), 'utf8'));
 const lanes = (name: string) => { const t = load(name), s = buildScenes(t); return t.events.map((e, i) => s[i].lanes.map((l) => laneSummary(l, e, s[i]))); };
 const last = <T,>(a: T[]) => a[a.length - 1];
@@ -189,5 +189,72 @@ describe('matrices', () => {
     expect(matrixSpec(event({ ...grid, o3: list([int(3)]) }, { g: ref('o1') }))).toEqual([]);           // ragged
     expect(matrixSpec(event({ ...grid, o3: list([int(3), ref('o2')]) }, { g: ref('o1') }))).toEqual([]); // a reference in a cell
     expect(matrixSpec(event({ o1: list([ref('o2'), ref('o2')]), o2: list([int(1)]) }, { g: ref('o1') }))).toEqual([]);   // the same row twice
+  });
+});
+
+describe('a box for every variable that holds a plain value', () => {
+  const scalars = (e: TraceEvent) => e.frames.flatMap((f, fi) => Object.entries(f.locals)
+    .filter(([, v]) => v.kind === 'scalar').map(([n]) => [fi, n] as const));
+  it('draws one box per scalar variable, in frame and row order', () => {
+    const t = load('18_binary_search'), s = buildScenes(t);
+    t.events.forEach((e, i) => expect(s[i].values.map((v) => [v.frame, v.name])).toEqual(scalars(e).map(([f, n]) => [f, n])));
+  });
+  it('puts two integers side by side in one row', () => {
+    const s = last(buildScenes(load('01_scalars')));
+    expect(s.values.map((v) => [v.name, v.value.value])).toEqual([['x', 3], ['y', 12]]);
+    const [a, b] = s.values;
+    expect(a.y).toBe(b.y);
+    expect(b.x - a.x).toBe(VALUE.w + VALUE.gap);
+  });
+  it('keeps a list as one box, with no box for the names that point at it', () => {
+    const s = last(buildScenes(load('05_alias')));
+    expect(s.values).toHaveLength(0);
+    expect(s.lanes).toHaveLength(1);
+    expect(s.boxes[s.lanes[0].ids[0]].kind).toBe('array');
+  });
+  it('does not draw a box for a function or a class: they are not values', () => {
+    const s = last(buildScenes(load('18_binary_search')));
+    expect(s.values.map((v) => v.name)).not.toContain('make_sorted');
+  });
+  it('starts every object below the value band, and the band keeps its height as variables come and go', () => {
+    const t = load('18_binary_search'), s = buildScenes(t), band = valueBandH(valueRowsOf(t));
+    expect(band).toBeGreaterThan(0);
+    for (const sc of s) for (const b of Object.values(sc.boxes)) expect(b.y).toBeGreaterThanOrEqual(band);
+    // A variable that survives into the next step keeps its box where it was: no reflow when another one appears.
+    const at = (i: number) => new Map(s[i].values.map((v) => [v.key, v]));
+    for (let i = 1; i < s.length; i++) for (const [k, v] of at(i)) {
+      const was = at(i - 1).get(k);
+      if (was) expect([v.x, v.y], `${k} moved between steps ${i - 1} and ${i}`).toEqual([was.x, was.y]);
+    }
+  });
+  it('wraps a long list of variables into rows below the first', () => {
+    const int = (value: number) => ({ kind: 'scalar' as const, type: 'int', value });
+    const locals = Object.fromEntries(Array.from({ length: VALUE.cols + 2 }, (_, i) => [`v${i}`, int(i)]));
+    const e: TraceEvent = { step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap: {}, stdout: '', stderr: '', truncated: [] };
+    const v = valueBoxes(e);
+    expect(v).toHaveLength(VALUE.cols + 2);
+    expect(v[0].y).toBe(VALUE.top);
+    expect(v[VALUE.cols].y).toBe(VALUE.top + VALUE_ROW_H);
+    expect(v[VALUE.cols].x).toBe(GEOM.pad);
+    expect(valueBandH(valueRowsOf({ events: [e], schema_version: 'codeviz.trace/1.0', source: '', runtime: { implementation: 'cpython', version: '3.12' }, limits: { wall_seconds: 1, events: 1, output_chars: 1 }, status: 'ok', complete: true }))).toBeGreaterThan(valueBandH(1));
+  });
+});
+
+describe('C++ scalars: one box per variable, updated in place', () => {
+  const int = (value: number) => ({ kind: 'scalar' as const, type: 'int', value });
+  const at = (step: number, locals: Record<string, Value>): TraceEvent =>
+    ({ step, event: 'line', line: 2, frames: [{ depth: 0, function: 'main', line: 2, locals }], heap: {}, stdout: '', stderr: '', truncated: [] });
+  const trace = (events: TraceEvent[]) => ({ events, schema_version: 'codeviz.trace/1.0' as const, source: '', runtime: { implementation: 'g++', version: '13' },
+    limits: { wall_seconds: 1, events: 10, output_chars: 100 }, status: 'ok' as const, complete: true });
+  it('int a = 1; a = 5; is one box that changes value, not a second box', () => {
+    const s = buildScenes(trace([at(0, { a: int(1) }), at(1, { a: int(5) })]));
+    expect(s[0].values.map((v) => [v.key, v.value.value])).toEqual([['0:a', 1]]);
+    expect(s[1].values.map((v) => [v.key, v.value.value])).toEqual([['0:a', 5]]);
+    expect([s[1].values[0].x, s[1].values[0].y], 'the box stays where it was').toEqual([s[0].values[0].x, s[0].values[0].y]);
+  });
+  it('two C++ integers are two boxes, in declaration order', () => {
+    const s = last(buildScenes(trace([at(0, { a: int(1), b: int(2) })])));
+    expect(s.values.map((v) => v.name)).toEqual(['a', 'b']);
+    expect(s.values[1].x).toBeGreaterThan(s.values[0].x);
   });
 });
