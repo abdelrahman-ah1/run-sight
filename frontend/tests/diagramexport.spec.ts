@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 // The whole diagram leaves the page: a PNG of the full picture and a vector PDF page sized to it, from the Save or share
 // menu, both taken from the diagram's viewBox and not from the part scrolled into view.
-const SHOTS = process.env.SHOTS_DIR || '/downloads/shots-export';
+const SHOTS = process.env.SHOTS_DIR || 'test-results/screens-export';
+mkdirSync(SHOTS, { recursive: true });
 
 const CHAIN = [
   'class Node:',
