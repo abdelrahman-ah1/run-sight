@@ -6,6 +6,7 @@ import type { Link, Scene } from '../structures';
 import type { Value } from '../types';
 import { FRAMES_W, FramesColumn, HEAP_TOP, layoutFrames } from './Frames';
 import { indexMarks } from '../indexmarks';
+import { buildStructureScene } from '../structureview';
 import { namesFor } from '../changes';
 import type { IndexMark } from '../indexmarks';
 
@@ -21,10 +22,12 @@ function Tag({ names }: { names: string[] }) {
 
 const clipText = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 const MARK_W = (t: string) => t.length * 6.6 + 6;   // the sq-mark font is 10px monospace: measure before placing
-function cardText(v: Value | null, nullWord: string, note?: string) {
+// How much of a value fits a card: the card's width minus its label column, in the 11 px mono the values are drawn in.
+const valueChars = (w: number) => Math.max(6, Math.floor((w - 62) / 6.6));
+function cardText(v: Value | null, nullWord: string, note?: string, max = 8) {
   if (!v) return note ?? '';
   if (v.kind === 'scalar' && v.value === null) return nullWord;
-  return clipText(fmt(v, 8, nullWord), 8);
+  return clipText(fmt(v, max, nullWord), max);
 }
 
 
@@ -41,9 +44,16 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene, event, prev, prevScene, nullWord = 'None', source = '', onHoverNames }: {
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, nullWord = 'None', source = '', onHoverNames }: {
   scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; nullWord?: string; source?: string; onHoverNames?: (names: string[]) => void
 }) {
+  // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
+  // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
+  // view is what you see and nothing ever disappears from the canvas.
+  const [structView, setStructView] = useState(false);
+  const structScene = useMemo(() => (structView ? buildStructureScene(event) : null), [structView, event]);
+  const scene = structScene ?? memoryScene;
+  const prevScene = structView ? undefined : memoryPrevScene;
   // UI step 4: hover linking. Pointing at a variable row or at an object highlights the object, every variable row that
   // refers to it, and (through onHoverNames) the source lines that use those names. Delegated from the SVG, styled by
   // one generated rule, so the box renderers stay untouched.
@@ -106,8 +116,9 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
   const mark = (id: string) => (prevScene && !prevScene.boxes[id] ? 'enter' : changed.has(id) ? 'changed' : '');
   // The arrows that touch what this step changed stay in the accent colour; the rest go quiet, so one step reads as one path.
   const anyChange = changed.size > 0, live = (l: Link) => changed.has(l.from) || changed.has(l.to);
-  const arrowCls = (l: Link) => (!anyChange ? 'arrow' : live(l) ? 'arrow live' : 'arrow muted');
-  const arrowHead = (l: Link) => (!anyChange || live(l) ? 'url(#cv-arrowhead)' : 'url(#cv-arrowhead-muted)');
+  const arrowCls = (l: Link) => (l.live ? 'arrow live' : !anyChange ? 'arrow' : live(l) ? 'arrow live' : 'arrow muted');
+  // A structure edge is a line, not an arrow: the tree already says which way it runs.
+  const arrowHead = (l: Link) => (l.plain ? undefined : !anyChange || live(l) ? 'url(#cv-arrowhead)' : 'url(#cv-arrowhead-muted)');
   // A scene taller than the panel opens fitted instead of at 100 percent; the reader's own zoom always wins.
   // Fitted no further than 45 percent: below that nothing is readable, so a phone pans rather than shrinks to a stamp.
   useEffect(() => {
@@ -207,7 +218,9 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
   };
   const adjGroups = scene.adjGroups ?? [];
   return <section className="panel structures" aria-label="Structures">
-    <div className="structures-head"><h2>Structures <small>every captured object: lists, arrays, and object cards</small></h2>
+    <div className="structures-head"><h2>Structures <small>{structScene
+      ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges`
+      : 'every captured object: lists, arrays, and object cards'}</small></h2>
       <div className="zoom-bar" role="group" aria-label="Zoom and pan the diagram">
         <button type="button" aria-label="Pan left" onClick={() => pan(-240, 0)}>←</button><button type="button" aria-label="Pan up" onClick={() => pan(0, -160)}>↑</button>
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
@@ -215,6 +228,8 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
         <button type="button" aria-label="Zoom in" onClick={() => setZ(zoom * 1.25)}>+</button>
         <button type="button" aria-pressed={showVars} data-testid="toggle-vars" title="Show or hide the stack frames and their arrows"
           onClick={() => setShowVars(!showVars)}>Variables</button>
+        <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
+          onClick={() => setStructView(!structView)}>Structure view</button>
         <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button></div></div>
     <ul className="sr-only" data-testid="lane-summaries">{summaries.map((s, i) => <li key={i}>{s}</li>)}</ul>
     {/* Only when the panel would otherwise be blank: with the frames column drawn, the frames already say what there is. */}
@@ -249,7 +264,7 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
           const b = scene.boxes[id], node = event.heap[id], tag = scene.tags[id], m = mark(id);
           if (b.vertex) return renderVertex(id, b, node, tag, m);
           if (b.rec) return renderRecord(id, b, node, tag, m);
-          const rows = cardRows(node);
+          const rows = b.rows ?? cardRows(node);
           return <g key={id} className="vnode" data-testid={`box-${id}`} data-x={b.x} data-y={b.y} style={{ transform: `translate(${b.x}px, ${b.y}px)` }}>
             <title>{`${node.type} ${id}${node.address ? ` at ${node.address}` : ''}${node.freed ? ' (freed)' : ''}${accessClause({ ids: [id] }, event)}`}</title>
             {tag && <Tag names={tag}/>}
@@ -265,7 +280,7 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
                   {/* A row with no label (a set's element) starts at the left, like a list read top to bottom. */}
                   <text className={`card-value${r.note ? ' note' : ''}`} x={!r.label && !r.note && !isRef ? 8 : b.w - (isRef ? 22 : 10)} y={portY(i) + 4}
                     textAnchor={!r.label && !r.note && !isRef ? 'start' : 'end'}>
-                    {isRef && !ok ? `${(r.value as { id: string }).id} missing` : isRef ? (r.value as { id: string }).id : cardText(r.value, nullWord, r.note)}</text>
+                    {isRef && !ok ? `${(r.value as { id: string }).id} missing` : isRef ? (r.value as { id: string }).id : cardText(r.value, nullWord, r.note, valueChars(b.w))}</text>
                   {ok && <circle className="node-dot" cx={b.w - 10} cy={portY(i)} r="3.5"/>}</g>; })}
               {rings.filter((r) => r.id === id && r.row !== undefined).map((r) => <g key={r.row}>
                 {ringBox(r, { x: 3, y: portY(r.row!) - CARD.row / 2 + 1, w: b.w - 6, h: CARD.row - 2 }, `row${r.row}`)}</g>)}
@@ -396,6 +411,10 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
       ? '' : 's'} ({event.unreached_heap.bytes.toLocaleString()} bytes) not shown:
       no captured variable or object points to {event.unreached_heap.count === 1 ? 'it' : 'them'} here. They can sit behind freed memory, belong to library objects
       such as strings, or be leaked. The diagram is not the whole heap.</p>}
-    {scene.undrawn.length > 0 && <p className="hint">Not drawn here ({scene.undrawn.length}): {scene.undrawn.map((u) => `${u.id} ${u.type}`).join(', ')}. See the Heap panel.</p>}
+    {scene.undrawn.length > 0 && (scene.undrawn.length > 6
+      ? <p className="hint" data-testid="undrawn-summary" title={scene.undrawn.map((u) => `${u.id} ${u.type}`).join(', ')}>
+        Not drawn on this canvas ({scene.undrawn.length}): {Object.entries(scene.undrawn.reduce<Record<string, number>>((acc, u) => ({ ...acc, [u.type]: (acc[u.type] ?? 0) + 1 }), {}))
+          .map(([t, n]) => `${n} ${t}`).join(', ')}. The Heap panel has every object and every cell.</p>
+      : <p className="hint">Not drawn here ({scene.undrawn.length}): {scene.undrawn.map((u) => `${u.id} ${u.type}`).join(', ')}. See the Heap panel.</p>)}
   </section>;
 });

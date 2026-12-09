@@ -15,13 +15,16 @@ export interface Box {
   id: string; kind: 'node' | 'array' | 'card'; x: number; y: number; w: number; h: number; lane: number;
   mainH?: number; rec?: boolean; vertex?: boolean; circle?: boolean; stack?: boolean; queue?: boolean;
   matrix?: { rows: string[]; cols: number }   // a 2D array drawn as one grid: the row arrays' ids, top to bottom, and the width
+  rows?: CardRow[];                 // a card's rows, when a view decides them itself (the structure view shows data fields only)
 }
 // An arrow from one box (and, for arrays, one cell) to another drawn box.
 export interface Link { from: string; cell?: number; to: string; port?: { x: number; y: number };
   at?: { x: number; y: number };   // the arrow ends here (target box coordinates): the top of one cell, for a pointer into an array
   // M6 graph edges: a finished path (in the source box's coordinates), whether the line has a head at both ends
   // (the two vertices point at each other), and a multiplicity label when the same edge is stored more than once.
-  d?: string; both?: boolean; label?: string; mid?: { x: number; y: number } }
+  d?: string; both?: boolean; label?: string; mid?: { x: number; y: number };
+  plain?: boolean;   // a structure edge: no arrowhead, the shape already says which way it runs
+  live?: boolean }   // this step read or wrote the field this edge comes from
 // General object card: every captured object that is not a list node or array is drawn as a card of rows.
 export const CARD = { w: 138, head: 25, row: 16, pad: 5, gap: 16 };
 export interface CardRow { label: string; value: Value | null; note?: string }
