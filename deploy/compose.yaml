@@ -29,7 +29,7 @@ x-app: &app
   mem_limit: 3g
   pids_limit: 512
   restart: unless-stopped
-  stop_grace_period: 35s                              # runs in progress finish (10 s at most, plus the queue)
+  stop_grace_period: 50s                              # runs in progress finish: the 40 s compile budget (cpp_trace.PRECOMPILED_COMPILE_TIMEOUT), then the queue
   logging:
     driver: json-file
     options: { max-size: 5m, max-file: "2" }          # one line per run; the privacy page says the log is short-lived
