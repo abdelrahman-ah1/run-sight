@@ -7,7 +7,7 @@ test('recursion: step over skips the whole call, step out returns to the caller'
   await page.getByLabel('Step timeline').fill('2');                     // module, line 6: answer = factorial(3)
   await page.getByRole('button', { name: 'Step over' }).click();
   await expect(frames(page)).toHaveCount(1);
-  await expect(page.getByTestId('var-0-answer').locator('.frame-val')).toHaveText('6');
+  await expect(page.getByTestId('value-0:answer').locator('.value-text')).toHaveText('6');
   await page.getByRole('button', { name: 'Back over' }).click();
   await expect(page.locator('.code-line.active .line-number')).toHaveText('6');
   await page.getByLabel('Step timeline').fill('8');                     // inside factorial(2)

@@ -3,6 +3,7 @@
 // loops that nest, follows the recursion, and says what each line should cost (backend/complexity.py). The job here is to
 // rank those classes, and to hold the answer against the counts of the recording it is shown beside, so the section says
 // "the counts agree" or "they do not" instead of asserting a class on its own.
+import type { Growth } from './growth';
 
 export interface LineClass { line: number; class: string; why: string }
 export interface Complexity {
@@ -76,4 +77,20 @@ export function checkCounts(complexity: Complexity, counts: Map<number, number>)
     text: `The recording agrees: line ${heaviest.line} is ${heaviest.class} and ran ${count(heaviest)}` +
       (cheaper ? `, line ${cheaper.line} is ${cheaper.class} and ran ${count(cheaper)}.` : '.'),
   };
+}
+
+/** What the two answers say about each other, in one line: the class the code reads, against the class the counts
+ * measured. The measurement is the evidence, because it is the only one of the two that watched the program run; the
+ * reader of the code is kept as the second opinion. Null when the code gives no class and the measurement is the only
+ * answer there is (the refusal itself is shown by the section), or when there is no measurement yet. */
+export function agreementText(value: Complexity, measured: Growth): string | null {
+  const said = measured.poor ? null : measured.best.model;
+  if (!value.known) {
+    const where = value.refused?.line ? ` (line ${value.refused.line}: ${value.refused.reason})` : '';
+    return `The code gives no class for this program${where}: the measurement above is the evidence.`;
+  }
+  if (!value.class) return null;
+  if (said === value.class) return `The code reads ${value.class} too: the measurement agrees with it.`;
+  return `The code reads ${value.class}, the measurement says ${said ?? 'no simple curve'}: over the sizes that ran, ` +
+    'the counts are what the reader can rely on.';
 }

@@ -49,15 +49,16 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
   // one generated rule, so the box renderers stay untouched.
   const [hl, setHl] = useState<{ id?: string; name?: string } | null>(null);
   const hoverAt = (t: EventTarget | null) => {
-    const el = t instanceof Element ? t : null, row = el?.closest('.frame-row'), boxEl = el?.closest('[data-testid^="box-"]');
+    const el = t instanceof Element ? t : null, row = el?.closest('.frame-row'), boxEl = el?.closest('[data-testid^="box-"], [data-testid^="value-"]');
+    const boxId = boxEl ? boxEl.getAttribute('data-testid')!.replace(/^(box|value)-/, '') : undefined;
     const next = row ? { id: row.getAttribute('data-target') ?? undefined, name: row.getAttribute('data-name') ?? undefined }
-      : boxEl ? { id: boxEl.getAttribute('data-testid')!.slice(4) } : null;
+      : boxId ? { id: boxId } : null;
     if (next?.id === hl?.id && next?.name === hl?.name) return;
     setHl(next);
     onHoverNames?.(!next ? [] : next.id ? [...new Set([...(next.name ? [next.name] : []), ...namesFor(event, next.id, undefined, true)])] : next.name ? [next.name] : []);
   };
   const esc = (v: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(v) : v.replace(/["\\]/g, ''));
-  const hlRule = hl?.id ? `[data-testid="box-${esc(hl.id)}"] .node-box, [data-testid="box-${esc(hl.id)}"] .cell-box, [data-testid="box-${esc(hl.id)}"] .card-box { stroke: var(--warn); stroke-width: 3px; }
+  const hlRule = hl?.id ? `[data-testid="box-${esc(hl.id)}"] .node-box, [data-testid="value-${esc(hl.id)}"] .node-box, [data-testid="box-${esc(hl.id)}"] .cell-box, [data-testid="box-${esc(hl.id)}"] .card-box { stroke: var(--warn); stroke-width: 3px; }
     .frame-row[data-target="${esc(hl.id)}"] .frame-row-bg { fill: color-mix(in srgb, var(--warn) 22%, transparent); }
     .frame-row[data-target="${esc(hl.id)}"] .var-arrow { stroke: var(--warn); stroke-width: 3; opacity: 1; }`
     : hl?.name ? `.frame-row[data-name="${esc(hl.name)}"] .frame-row-bg { fill: color-mix(in srgb, var(--warn) 22%, transparent); }` : '';
@@ -74,6 +75,8 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
   const { changed } = useMemo(() => changedBetween(prev, event), [prev, event]);
   const linkField = useMemo(() => linkFieldsByType(event.heap), [event]);
   const summaries = scene.lanes.map((lane) => laneSummary(lane, event, scene, nullWord));
+  // One line per variable drawn as its own box, so the reading order of the panel matches the picture.
+  const valueSummaries = scene.values.map((v) => `${v.frame ? event.frames[v.frame].function + ':' : ''}${v.name} = ${fmt(v.value, 40, nullWord)}`);
   // The elements this step's line touched, at most two of them: a thin ring for a read, a thick one with an arrow for a
   // write, dashed when the tracer only knew the line. The changed-object flash keeps the colour job; the ring is shape.
   const rings = useMemo(() => accessTargets(scene, event), [scene, event]);
@@ -207,7 +210,7 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
   };
   const adjGroups = scene.adjGroups ?? [];
   return <section className="panel structures" aria-label="Structures">
-    <div className="structures-head"><h2>Structures <small>every captured object: lists, arrays, and object cards</small></h2>
+    <div className="structures-head"><h2>Structures <small>every captured object, and each variable's plain value in its own box</small></h2>
       <div className="zoom-bar" role="group" aria-label="Zoom and pan the diagram">
         <button type="button" aria-label="Pan left" onClick={() => pan(-240, 0)}>←</button><button type="button" aria-label="Pan up" onClick={() => pan(0, -160)}>↑</button>
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
@@ -216,7 +219,7 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
         <button type="button" aria-pressed={showVars} data-testid="toggle-vars" title="Show or hide the stack frames and their arrows"
           onClick={() => setShowVars(!showVars)}>Variables</button>
         <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button></div></div>
-    <ul className="sr-only" data-testid="lane-summaries">{summaries.map((s, i) => <li key={i}>{s}</li>)}</ul>
+    <ul className="sr-only" data-testid="lane-summaries">{[...valueSummaries, ...summaries].map((s, i) => <li key={i}>{s}</li>)}</ul>
     {/* Only when the panel would otherwise be blank: with the frames column drawn, the frames already say what there is. */}
     {!scene.lanes.length && !scene.cards.length && !adjGroups.length && !withVars && <p className="empty" data-testid="structures-empty">No objects to draw at this step.
       {scene.nulls.length > 0 && ` ${nullWord}: ${scene.nulls.join(', ')}.`}</p>}
@@ -226,7 +229,7 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
       onPointerMove={(e) => { const d = drag.current; if (d && box.current && e.buttons === 1) box.current.scrollTo({ left: d.l - (e.clientX - d.x), top: d.t - (e.clientY - d.y) }); }}
       onPointerUp={() => { drag.current = null; }} onPointerLeave={() => { drag.current = null; }}>
       <svg onMouseOver={(e) => hoverAt(e.target)} onMouseLeave={() => hoverAt(null)} data-hl={hl?.id ?? hl?.name ?? undefined}
-        width={Math.ceil(totalW * zoom)} height={Math.ceil(totalH * zoom)} viewBox={`0 0 ${totalW} ${totalH}`} role="img" aria-label={summaries.join('. ')}
+        width={Math.ceil(totalW * zoom)} height={Math.ceil(totalH * zoom)} viewBox={`0 0 ${totalW} ${totalH}`} role="img" aria-label={[...valueSummaries, ...summaries].join('. ')}
         data-testid="structure-svg" data-zoom={zoom}>
         <defs>
           <marker id="cv-arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -245,6 +248,21 @@ export const Structures = memo(function Structures({ scene, event, prev, prevSce
           <title>{`${type} ${id} is no longer reachable at this step`}</title>
           <rect className="ghost-box" width={b.w} height={Math.min(b.h, b.mainH ?? b.h)} rx="8"/>
           <text className="ghost-label" x={b.w / 2} y={Math.min(b.h, b.mainH ?? b.h) / 2 + 4} textAnchor="middle">{clipText(`${id} gone`, Math.max(4, Math.floor(b.w / 7)))}</text></g>)}
+        {withVars && scene.values.map((vb) => {
+          // The value each variable had at the step before, crossed out in its box for one step, as a changed cell does.
+          const pf = prev?.frames[vb.frame], same = !!pf && pf.function === event.frames[vb.frame]?.function;
+          const was = same ? pf!.locals[vb.name] : undefined;
+          const old = was && was.kind === 'scalar' && vb.value.kind === 'scalar' && JSON.stringify(was) !== JSON.stringify(vb.value) ? was : undefined;
+          const m = old ? 'changed' : prev && !was ? 'enter' : '';
+          return <g key={vb.key} className="value-node" data-testid={`value-${vb.key}`} data-x={vb.x} data-y={vb.y} style={{ transform: `translate(${vb.x}px, ${vb.y}px)` }}>
+            <title>{`${vb.name} = ${fmt(vb.value, 60, nullWord)} (${vb.value.type})`}</title>
+            <g key={m ? `${m}${event.step}` : 's'} className={m}>
+              <rect className="node-box value-box" width={vb.w} height={vb.h} rx="10"/>
+              {old && <text className="value-old" data-testid={`old-value-${vb.key}`} x={vb.w / 2} y={vb.h / 2 - 4} textAnchor="middle">{clipText(fmt(old, 9, nullWord), 9)}</text>}
+              <text className="value-text" x={vb.w / 2} y={old ? vb.h / 2 + 12 : vb.h / 2 + 5} textAnchor="middle">{clipText(fmt(vb.value, 11, nullWord), 11)}</text>
+            </g>
+          </g>;
+        })}
         {scene.cards.map((id) => {
           const b = scene.boxes[id], node = event.heap[id], tag = scene.tags[id], m = mark(id);
           if (b.vertex) return renderVertex(id, b, node, tag, m);

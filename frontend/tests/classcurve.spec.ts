@@ -63,11 +63,15 @@ test('the class is drawn, with this run on it, and the measurement lands on it',
   await shot(page, 'class-graph', 'class-graph-n2');
   await shot(page, 'complexity', 'class-graph-n2-section');
 
-  // The measurement reruns the program at growing sizes: those sizes go on the same curve.
+  // The measurement reruns the program at growing sizes: the curve is now the one fitted to those counts, drawn
+  // through the points one by one, and the code's reading of the same program is checked against it.
   await page.getByTestId('growth-run').click();
   await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 90000 });
   await expect(page.getByTestId('class-graph-key')).toContainText(/measured at \d+ sizes/);
-  await expect(page.getByTestId('class-graph-note')).toContainText('land on n²');
+  await expect(page.getByTestId('class-graph-key')).toContainText('fitted to the points');
+  await expect(page.getByTestId('class-graph-svg')).toHaveAttribute('data-curve', 'measured');
+  await expect(page.getByTestId('class-graph-note')).toContainText('fitted to the counts measured one by one');
+  await expect(page.getByTestId('complexity-check')).toContainText('the measurement agrees with it');
   await expect(page.getByTestId('class-graph-svg')).toHaveAttribute('data-size-axis', 'log');
   expect(await graph.locator('circle').count()).toBeGreaterThanOrEqual(4);
   await show(page, 'class-graph');
@@ -97,8 +101,10 @@ test('when the code gives no class, the graph draws the measurements alone and s
   await expect(page.getByTestId('class-graph')).toHaveCount(0);
   await page.getByTestId('growth-run').click();
   await expect(page.getByTestId('growth-verdict')).toBeVisible({ timeout: 90000 });
-  await expect(page.getByTestId('class-graph-note')).toContainText('No curve to draw');
-  await expect(page.getByTestId('class-graph').locator('path.curve')).toHaveCount(0);
+  // The code refuses this program, so there is no class of its own to draw: the curve is the one fitted to the counts.
+  await expect(page.getByTestId('class-graph-note')).toContainText('fitted to the counts measured one by one');
+  await expect(page.getByTestId('class-graph').locator('path.curve')).toHaveCount(1);
+  await expect(page.getByTestId('complexity-check')).toContainText('The code gives no class for this program');
   expect(await page.getByTestId('class-graph').locator('circle').count()).toBeGreaterThanOrEqual(4);
   await show(page, 'class-graph');
   await shot(page, 'class-graph', 'class-graph-refused');

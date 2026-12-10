@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 // The whole diagram leaves the page: a PNG of the full picture and a vector PDF page sized to it, from the Save or share
 // menu, both taken from the diagram's viewBox and not from the part scrolled into view.
-const SHOTS = process.env.SHOTS_DIR || '/downloads/shots-export';
+const SHOTS = process.env.SHOTS_DIR || 'test-results/screens-export';
+mkdirSync(SHOTS, { recursive: true });
 
 const CHAIN = [
   'class Node:',
@@ -39,7 +40,7 @@ test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => { window.print = () => { (window as unknown as { __printed?: boolean }).__printed = true; }; });
 });
 
-test('the whole diagram exports as a PNG bigger than the panel, and as one vector PDF page', async ({ page }) => {
+test('the whole diagram exports as a PNG bigger than the panel, and as one vector PDF page', async ({ page, browserName }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/');
@@ -76,16 +77,21 @@ test('the whole diagram exports as a PNG bigger than the panel, and as one vecto
   await page.getByTestId('export-menu').click();
   const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button', { name: 'Diagram as PDF' }).click()]);
   await popup.waitForLoadState('load');
-  // The window the reader gets, printing the whole diagram on one page sized to it.
-  expect(await popup.evaluate(() => (window as unknown as { __printed?: boolean }).__printed)).toBe(true);
+  // The window the reader gets, printing the whole diagram on one page sized to it. The app prints a moment after the
+  // window's load (it waits for the layout to settle), so the flag is polled until the print call has happened rather
+  // than read once right after load: that read raced the app and lost on CI.
+  await expect.poll(() => popup.evaluate(() => (window as unknown as { __printed?: boolean }).__printed), { timeout: 15000 }).toBe(true);
   const pageSize = await popup.evaluate(() => getComputedStyle(document.body).getPropertyValue('--none') === '' ? document.querySelector('svg')?.getBoundingClientRect().width : 0);
   expect(pageSize).toBeGreaterThan(500);
-  await popup.pdf({ path: `${SHOTS}/diagram.pdf`, preferCSSPageSize: true, printBackground: true });
-  const pdfBytes = readFileSync(`${SHOTS}/diagram.pdf`);
-  expect(pdfBytes.length).toBeGreaterThan(5000);
-  expect(pdfBytes.subarray(0, 5).toString()).toBe('%PDF-');
-  // One page, and the page carries the diagram rather than an empty sheet.
-  expect((pdfBytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length).toBe(1);
+  // Playwright's page.pdf only exists in headless chromium, so the PDF path cannot be exercised in firefox or webkit.
+  if (browserName === 'chromium') {
+    await popup.pdf({ path: `${SHOTS}/diagram.pdf`, preferCSSPageSize: true, printBackground: true });
+    const pdfBytes = readFileSync(`${SHOTS}/diagram.pdf`);
+    expect(pdfBytes.length).toBeGreaterThan(5000);
+    expect(pdfBytes.subarray(0, 5).toString()).toBe('%PDF-');
+    // One page, and the page carries the diagram rather than an empty sheet.
+    expect((pdfBytes.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length).toBe(1);
+  }
 });
 
 async function seek(page: import('@playwright/test').Page, val: string) {
