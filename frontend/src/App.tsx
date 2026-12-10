@@ -325,5 +325,5 @@ export function App() {
         {notice && <p role="status" data-testid="export-notice">{notice}</p>}
       </> : undefined}/>
     </> : null}</div>
-    {!HAS_INTRO && <footer>RunSight v1.1 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Local backend + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</footer>}</div></main>;
+    {!HAS_INTRO && <footer>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</footer>}</div></main>;
 }
