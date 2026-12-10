@@ -7,6 +7,7 @@ import type { Value } from '../types';
 import { FRAMES_W, FramesColumn, HEAP_TOP, layoutFrames } from './Frames';
 import { indexMarks } from '../indexmarks';
 import { buildStructureScene, structureDecision } from '../structureview';
+import { buildGraphScene } from '../graphview';
 import { namesFor } from '../changes';
 import type { IndexMark } from '../indexmarks';
 
@@ -52,7 +53,9 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   // view is what you see and nothing ever disappears from the canvas.
   const [structView, setStructView] = useState(false);
   const struct = useMemo(() => (structView ? structureDecision(event) : null), [structView, event]);
-  const structScene = useMemo(() => (struct ? buildStructureScene(event) : null), [struct, event]);
+  // A pointer tree first; when the pointers make no tree but the step holds a weighted adjacency list (a dijkstra run),
+  // the same view draws that graph instead of stepping aside.
+  const structScene = useMemo(() => (struct ? buildStructureScene(event) ?? buildGraphScene(event) : null), [struct, event]);
   const scene = structScene ?? memoryScene;
   const prevScene = structView ? undefined : memoryPrevScene;
   // UI step 4: hover linking. Pointing at a variable row or at an object highlights the object, every variable row that
