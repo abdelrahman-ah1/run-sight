@@ -64,7 +64,7 @@ This is an illustrative shape, not a promised event number for every Python buil
 Values are tagged:
 
 - `scalar`: null, bool, int, float or string, with a type and JSON value. Non-finite floats use a string. Strings over 1,000 characters are marked truncated; integers over 4,096 bits become truncated values.
-- `ref`: a run-local object ID. For captured objects, the matching node is in this snapshot's `heap`. An optional `cell` (an integer, 0 or more) means the reference points at that item of the node, which then has `items`: a C++ pointer to a plain value inside an array (`int* p = &a[3]` is `{"kind": "ref", "id": <a>, "cell": 3}`). Older readers that ignore `cell` see a reference to the whole array. Python never writes it.
+- `ref`: a run-local object ID. For captured objects, the matching node is in this snapshot's `heap`. An optional `cell` (an integer, 0 or more) means the reference points at that item of the node, which then has `items`: a C++ pointer to a plain value inside an array (`int* p = &a[3]` is `{"kind": "ref", "id": <a>, "cell": 3}`). Older readers that ignore `cell` see a reference to the whole array. Python never writes it. A C++ local whose address was taken (`int a = 1; int* p = &a;`) is written as a `ref` to the one node captured for its memory, so the value is recorded once and both names share it; a local whose address was never taken stays a `scalar`.
 - `opaque`: function, class, built-in function or module, with no traversal.
 - `truncated`: value omitted at a depth or scalar limit.
 

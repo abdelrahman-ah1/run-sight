@@ -369,3 +369,67 @@ export const modelLabel = (m: ModelId) => NAMES[m];
 export function modelName(f: Fit): string {
   return f.model === 'exponential' ? `exponential (about ${f.base!.toFixed(2)}ⁿ)` : NAMES[f.model];
 }
+
+// ---------------------------------------------------------------- what one measurement hands on
+// Which measure is being counted: the lines that ran, or the calls made.
+export type Metric = 'lines' | 'calls';
+// One measurement run, in the form the rest of the tab uses it: the sizes it ran, the counts at each, and every line's
+// own counts at each size. The last part is what lets the Cost tab measure the class of a single line instead of
+// reading it off the code.
+export interface LineSeries { line: number; points: Point[] }
+export interface SweepReport {
+  knob: string;                 // what was varied, in words: "the number on line 6: answer = fib(5)"
+  points: Point[];              // lines run at every size that finished
+  perLine: LineSeries[];
+}
+// What a size knob is, for a sentence: the input the program reads, the length of a list, or one number in the code.
+export function knobLabel(k: SizeKnob): string {
+  if (k.kind === 'stdin') return 'the input it reads';
+  if (k.kind === 'collection') return `the length of the list on line ${k.at.line}`;
+  return `the number on line ${k.at.line}: ${k.at.context.trim().replace(/:$/, '').slice(0, 40)}`;
+}
+
+// ---------------------------------------------------------------- one line's own growth
+// The class of the whole program is measured from the counts at each size, so the class of a single line can be measured
+// the same way, from that line's own counts. Nothing is read off the code, and a line whose count never moves is named
+// constant instead of being given the class of the loop around it.
+export interface LineGrowth { line: number; points: Point[]; growth: Growth | null }
+// Four sizes are the least a curve can be fitted to and still be a measurement rather than a guess: a line that ran at
+// fewer keeps its counts and gets no class.
+export const LEAST_SIZES = 4;
+export function fitLines(series: readonly LineSeries[]): LineGrowth[] {
+  const out: LineGrowth[] = series.map((s) => {
+    const points = s.points.filter((p) => p.n >= 1 && p.work >= 0).sort((a, b) => a.n - b.n);
+    return { line: s.line, points, growth: points.length >= LEAST_SIZES ? fitGrowth(points) : null };
+  });
+  const rank = (g: LineGrowth) => (g.growth && g.growth.enough && !g.growth.poor ? MAIN_CLASSES.indexOf(g.growth.best.model) : -1);
+  return out.sort((a, b) => rank(b) - rank(a) || a.line - b.line);
+}
+// The class a line's own counts support, or null when they support none (too few sizes, or no curve fits).
+export const lineClass = (g: LineGrowth): ModelId | null =>
+  (g.growth && g.growth.enough && !g.growth.poor ? g.growth.best.model : null);
+// What the line did, in its own counts: the two ends, and how much the count grew between them.
+export function lineWhy(g: LineGrowth, word: string): string {
+  const pts = g.points;
+  if (pts.length === 0) return `never ran`;
+  const first = pts[0], last = pts[pts.length - 1];
+  const ends = first === last ? `ran ${first.work.toLocaleString()} time${first.work === 1 ? '' : 's'} at n = ${first.n.toLocaleString()}`
+    : `ran ${first.work.toLocaleString()} at n = ${first.n.toLocaleString()} and ${last.work.toLocaleString()} at n = ${last.n.toLocaleString()}`;
+  const cls = lineClass(g);
+  if (!cls) return `${ends} over ${pts.length} size${pts.length === 1 ? '' : 's'}: too few to name a class`;
+  const fit = g.growth!.best;
+  if (cls === 'exponential') return `${ends}: ×${fit.base!.toFixed(2)} for each +1 to n`;
+  if (cls === 'n!') return `${ends}: ×n for each +1 to n`;
+  const doubling = g.growth!.doubling;
+  return doubling ? `${ends}: ×${doubling.ratio.toFixed(1)} from n = ${doubling.from.toLocaleString()} to ${doubling.to.toLocaleString()}` : ends;
+}
+// The work did not move at all across the larger sizes run, so the number being varied is not what the program grows
+// with. Worth saying out loud: a flat measurement and a class read from the code then contradict each other for a reason
+// the reader cannot see from the graph alone. Only the larger half counts: the smallest sizes carry a program's fixed
+// start-up work, which moves for reasons that have nothing to do with the size.
+export function flatWork(points: readonly Point[]): boolean {
+  const sorted = points.filter((p) => p.work > 0).sort((a, b) => a.n - b.n);
+  if (sorted.length < LEAST_SIZES) return false;
+  const values = sorted.slice(Math.floor(sorted.length / 2)).map((p) => p.work);
+  return values.length >= LEAST_SIZES && Math.max(...values) <= Math.min(...values) * 1.05;
+}

@@ -9,7 +9,7 @@ test('bubble sort: the j marker sits under the cell being compared', async ({ pa
   const mark = page.locator('[data-testid^="imark-"]');
   await expect(mark).toHaveCount(1);
   await expect(mark.locator('text')).toHaveText('j');
-  const j = Number(await page.getByTestId('var-0-j').locator('.frame-val').textContent());
+  const j = Number(await page.getByTestId('value-0:j').locator('.value-text').textContent());
   await expect(mark).toHaveAttribute('data-testid', new RegExp(`-${j}$`));
 });
 test('a node that drops out of the recording leaves a fading ghost for one step', async ({ page }) => {

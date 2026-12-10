@@ -117,10 +117,11 @@ footer { color:var(--muted); font-size:11px; border-top:1px solid var(--line); m
 .structure-scroll { overflow:auto; padding-bottom:6px; max-width:100%; cursor:grab; touch-action:pan-x pan-y; }
 .structure-scroll svg { display:block; max-width:none; }
 .vnode { transition:transform .35s ease; }
+.value-node { transition:transform .35s ease; }
 .node-box,.cell-box { fill:var(--raised); stroke:var(--line); stroke-width:1.25; }
 .cell-box.omitted,.cell-box.empty { stroke-dasharray:4 3; }
 .node-divider { stroke:var(--line); stroke-width:1.5; }
-.node-main,.cell-value { fill:var(--ink); font:600 15px var(--mono); }
+.node-main,.cell-value,.value-text { fill:var(--ink); font:600 15px var(--mono); }
 .node-rest { fill:var(--muted); font:10px var(--mono); }
 .node-id,.cell-index { fill:var(--muted); font:10px var(--mono); }
 .sq-mark { fill:var(--accent); font:600 10px var(--mono); }
@@ -450,9 +451,10 @@ main:not([data-loaded]) h1 { font-size:clamp(30px,4vw,52px); max-width:760px; }
 main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height:1.6; }
 .code-line.linked { background:color-mix(in srgb, var(--warn) 16%, var(--panel)); box-shadow:inset 3px 0 0 var(--warn); }
 /* UI step 5: the previous value, crossed out, for one step. */
-.old-val, .cell-old { text-decoration:line-through; fill:var(--muted); opacity:.85; }
+.old-val, .cell-old, .value-old { text-decoration:line-through; fill:var(--muted); opacity:.85; }
 .cell-old { font:10px var(--mono); }
 .old-val { font-size:11px; }
+.value-old { font:10px var(--mono); }
 
 /* Recursion tree (CallTree.tsx): boxes laid out once per run; the stack is highlighted, repeats dashed. Inside the
    details panel the tree's scroll area takes all the height left; elsewhere (phones) it stops at 460px. */
@@ -513,26 +515,7 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 .growth { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
 .growth h3 { font-size:13px; margin:0 0 6px; }
 .growth-controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-/* The sizes the program gives away, one row each: what kind it is, the code it sits on, the line it is on. A visible
-   list rather than a closed dropdown: choosing the size and choosing where it comes from are the same choice, and both
-   should be readable without opening anything. */
-.growth-knobs { margin:2px 0 8px; }
-.growth-knobs-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 4px; }
-.growth-knobs-head > span:first-child { font:500 11px var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
-.growth-knobs-head > span + span { font-size:12px; color:var(--muted); }
-.growth-knob-list.expanded { max-height:none; }
-.growth-knob-list { display:flex; flex-direction:column; gap:2px; max-width:620px; max-height:196px; overflow:auto; }
-.growth-knob { display:grid; grid-template-columns:auto 11.2rem minmax(0,1fr) auto; align-items:center; gap:8px;
-  padding:4px 8px 4px 6px; border:1px solid transparent; border-radius:6px; cursor:pointer; }
-.growth-knob:hover { background:var(--chosen); }
-.growth-knob.picked { background:var(--chosen); border-color:var(--accent); }
-.growth-knob input { margin:0; accent-color:var(--accent); }
-.knob-kind { font-size:12px; color:var(--muted); }
-.growth-knob.picked .knob-kind { color:inherit; }
-.knob-code { font:12px var(--mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.knob-line { font:11px var(--mono); color:var(--muted); }
-.growth-knobs-hint { font-size:12px; color:var(--muted); margin:4px 0 0; }
-.growth-knobs-more { margin:4px 0 0 6px; padding:0; min-height:0; border:0; background:none; color:var(--accent); font-size:12px; text-decoration:underline; cursor:pointer; }
+.growth-controls select { max-width:100%; min-height:34px; padding:4px 8px; }
 .growth-controls button { min-height:34px; padding:4px 12px; }
 .growth-metric { display:inline-flex; gap:4px; }
 .growth-warn,.growth-msg,.growth-detail { font-size:12px; color:var(--muted); margin:6px 0; }
@@ -543,21 +526,6 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 .complexity-table th,.complexity-table td { text-align:left; padding:3px 14px 3px 0; border-bottom:1px solid var(--panel-line); vertical-align:top; }
 .complexity-table thead th { font:500 11px var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
 .complexity-table tbody th { font-family:var(--mono); font-weight:500; }
-/* The class the code promises, drawn (classcurve.ts): the class as a dotted amber curve, the sizes measured so far as
-   blue points on it. Amber is the code's claim, blue is what was measured. */
-.class-graph { margin:10px 0 6px; padding-top:2px; }
-.class-key { display:flex; flex-wrap:wrap; gap:4px 16px; font:11px/1.6 var(--mono); color:var(--muted); margin:0; }
-.class-key-item { display:inline-flex; align-items:center; gap:6px; line-height:1.6; }
-.class-key-dot { width:8px; height:8px; border-radius:50%; background:var(--accent); }
-.class-key-ring { width:8px; height:8px; border-radius:50%; border:2px solid var(--accent); }
-.class-key-curve { width:20px; height:0; border-top:2px dotted var(--signal-ink); }
-.class-graph svg { display:block; width:100%; max-width:480px; height:auto; margin:4px 0; }
-.class-graph .grid { stroke:var(--panel-line); stroke-width:1; }
-.class-graph .tick { font:11px var(--mono); fill:var(--muted); }
-.class-graph .curve { fill:none; stroke:var(--signal-ink); stroke-width:2; stroke-dasharray:2 4; stroke-linecap:round; }
-.class-graph .series { fill:none; stroke:var(--accent); stroke-width:1.5; stroke-linejoin:round; opacity:.5; }
-.class-graph circle { fill:var(--accent); stroke:var(--panel); stroke-width:2; }
-.class-graph circle.own { fill:var(--panel); stroke:var(--accent); stroke-width:2.5; }
 
 .growth-verdict { margin:12px 0 8px; }
 .growth-verdict p { margin:2px 0; font-size:13px; }

@@ -153,7 +153,7 @@ export function buildGraphScene(event: TraceEvent, opts: GraphSceneInput = {}): 
   const undrawn = Object.entries(heap).filter(([id]) => !members.has(id)).map(([id, n]) => ({ id, type: n.type }));
   const maxX = Math.max(...Object.values(boxes).map((b) => b.x + b.w), 0) + GV.pad;
   const maxY = Math.max(...Object.values(boxes).map((b) => b.y + b.h), 0) + GV.pad;
-  return { lanes: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, decision: spec.by,
+  return { lanes: [], values: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, decision: spec.by,
     width: Math.max(maxX, 360), height: Math.max(maxY, 240) };
 }
 

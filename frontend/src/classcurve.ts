@@ -4,7 +4,8 @@
 // says how far the points sit from the curve rather than claiming the class is right. Pure functions, no React and no
 // DOM, and nothing here runs a program.
 import type { Trace } from './types';
-import { POOR_FIT, lnFactorial } from './growth';
+import { POOR_FIT, lnFactorial, modelName } from './growth';
+import type { Fit } from './growth';
 
 // One size measured, and the lines that ran at it. `from` says where the count came from: the recording on screen, or
 // the growth measurement that reran the program at growing sizes.
@@ -56,6 +57,7 @@ export function parseShape(label: string): Shape | null {
 
 export interface ClassCurve {
   shape: Shape;
+  source: 'code' | 'measured';      // the code's reading, or a fit to the counts the runs produced
   points: CurvePoint[];                  // every size measured, smallest first
   fitted: CurvePoint[];                  // the sizes the scale and the verdict use (the largest ones)
   lnScale: number;                       // ln of the constant the shape is multiplied by
@@ -88,8 +90,28 @@ export function classCurve(label: string, measured: readonly CurvePoint[]): Clas
   const works = points.map((p) => p.work).filter((w) => w > 0);
   const span = works.length > 1 ? Math.max(...works) / Math.min(...works) : 1;
   return {
-    shape, points, fitted, lnScale, lnAt, drift, worst, log: shape.log || span > 100,
+    shape, source: 'code', points, fitted, lnScale, lnAt, drift, worst, log: shape.log || span > 100,
     at: (n: number) => Math.exp(Math.min(700, lnAt(n))),
+  };
+}
+
+/** The curve the measurement itself gives: the shape fitted to the counts, drawn over the sizes that were run, so the
+ * dotted line through the points is calculated from them and not from the code. Null when there are fewer than two
+ * sizes, since a line through one point says nothing. */
+export function fitCurve(fit: Fit, measured: readonly CurvePoint[]): ClassCurve | null {
+  const points = measured.filter((p) => Number.isFinite(p.n) && p.n >= 1 && Number.isFinite(p.work))
+    .map((p) => ({ ...p, work: Math.max(0, p.work) })).sort((a, b) => a.n - b.n);
+  if (points.length < 2) return null;
+  const fitted = points.length >= 6 ? points.slice(Math.floor(points.length / 3)) : points;
+  const ln = (n: number) => (fit.logPredict ? fit.logPredict(n) : fit.predict(n) > 0 ? Math.log(fit.predict(n)) : NaN);
+  const shape: Shape = { ln, label: modelName(fit), log: fit.model === 'exponential' || fit.model === 'n!' };
+  const drift = fitted.map((p) => ({ n: p.n, off: Math.exp(Math.log(Math.max(1, p.work)) - ln(p.n)) - 1 }));
+  const worst = drift.reduce((w, d) => Math.max(w, Math.abs(d.off)), 0);
+  const works = points.map((p) => p.work).filter((w) => w > 0);
+  const span = works.length > 1 ? Math.max(...works) / Math.min(...works) : 1;
+  return {
+    shape, source: 'measured', points, fitted, lnScale: 0, lnAt: ln, drift, worst, log: shape.log || span > 100,
+    at: (n: number) => { const v = ln(Math.max(1, n)); return Number.isFinite(v) ? Math.exp(Math.min(700, v)) : 0; },
   };
 }
 
@@ -115,6 +137,16 @@ export function describeCurve(curve: ClassCurve): string {
     ? ` The ${pts.length - fitted.length} smallest ${pts.length - fitted.length === 1 ? 'size is' : 'sizes are'} left out: ` +
       'they carry the program\'s fixed start-up work.'
     : '';
+  if (curve.source === 'measured') {
+    if (curve.worst <= POOR_FIT) {
+      return `The dotted curve is ${curve.shape.label}, fitted to the counts measured one by one: over ${span}, ` +
+        (curve.worst < 0.005 ? 'every point sits on it.' : `none of the points is more than ${pct(curve.worst)} off it.`) + left;
+    }
+    const off = curve.drift.reduce((a, b) => (Math.abs(b.off) > Math.abs(a.off) ? b : a));
+    return `No single curve follows the counts: the closest is ${curve.shape.label}, and over ${span} the point at ` +
+      `n = ${off.n.toLocaleString()} is ${pct(off.off)} ${off.off > 0 ? 'above' : 'below'} it. The points are the measurement; ` +
+      `the curve is only the nearest shape.${left}`;
+  }
   if (curve.worst <= POOR_FIT) {
     return `The points land on ${curve.shape.label}: scaled to ${span}, none of them more than ${pct(curve.worst)} off the curve.${left}`;
   }

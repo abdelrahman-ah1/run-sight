@@ -232,6 +232,6 @@ export function buildStructureScene(event: TraceEvent): Scene | null {
   const members = new Set(spec.ids);
   const undrawn = Object.entries(heap).filter(([id]) => !members.has(id)).map(([id, n]) => ({ id, type: n.type }));
   const maxX = Math.max(...tb.map((b) => b.x + b.w), 0) + SV.pad, maxY = Math.max(...tb.map((b) => b.y + b.h), 0) + SV.pad;
-  return { lanes: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, decision: spec.decision.by,
+  return { lanes: [], values: [], boxes, links, tags, nulls: [], cards, adjGroups: [], undrawn, decision: spec.decision.by,
     width: Math.max(maxX, 360), height: Math.max(maxY, 240) };
 }

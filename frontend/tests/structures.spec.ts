@@ -9,13 +9,15 @@ const seek = (page: Page, i: number) => page.getByLabel('Step timeline').fill(St
 async function load(page: Page, name: string) { await page.getByLabel('Example trace').selectOption(name); }
 // Position relative to the SVG, so page-level layout shifts above it do not count as movement. Measures the object's own
 // rectangle, not its whole group: an access ring drawn around a field (this step's read or write) is not movement.
-const box = async (page: Page, id: string) => { const b = (await page.getByTestId(`box-${id}`).locator('.node-box, .cell-box, .card-box').first().boundingBox())!, o = (await page.getByTestId('structure-svg').boundingBox())!; return { x: b.x - o.x, y: b.y - o.y }; };
+const box = async (page: Page, id: string) => { const b = (await page.getByTestId(`box-${id}`).locator('.node-box, .cell-box, .card-box').first().boundingBox())!, svg = page.getByTestId('structure-svg'), o = (await svg.boundingBox())!, z = Number(await svg.getAttribute('data-zoom')) || 1; return { x: (b.x - o.x) / z, y: (b.y - o.y) / z }; };
+// In diagram units (pixels divided by the zoom): the panel may refit a taller or shorter drawing to its height when the step
+// changes, which scales everything on screen, but a node that did not move in the diagram must not read as moved.
 test.beforeEach(async ({ page }) => { await page.goto('/'); });
 
 test('linked list builds up and ends in None, with variable tags and arrows', async ({ page }) => {
   await load(page, '11_linked_list_build');
   await page.getByRole('button', { name: 'Last', exact: true }).click();
-  expect((await summaries(page))[0]).toMatch(/1 \(head, cur\)? ?→ 2 → 3 → None|1 \(head\) → 2 → 3 → None/);
+  expect((await summaries(page)).some((s) => /1 \((head, cur|cur, head|head)\) → 2 → 3 → None/.test(s))).toBe(true);
   await expect(page.locator('[data-testid^=box-]')).toHaveCount(3);
   await expect(page.locator('svg path.arrow')).toHaveCount(2);
   await expect(page.locator('.tag text')).toHaveText(['head']);

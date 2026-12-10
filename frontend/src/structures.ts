@@ -79,9 +79,48 @@ export interface SceneLane {
   // 'join' = points into another chain; 'none' = no link field value we can draw.
   end?: 'null' | 'cycle' | 'join' | 'none'; endTo?: string;
 }
+// Every variable whose value is a plain scalar is drawn as its own box, in a band at the top of the drawing, with an
+// arrow from its name in the frame row. Two integers are two boxes side by side; a list or an object stays one box, and
+// the arrow from the variable points at that object instead of at a value box. Sizes are fixed so the band does not
+// jump about: the box is one size, and the row above it leaves room for the variable arrows.
+export const VALUE = { w: 92, h: 46, gap: 14, cols: 6, top: 40, rowGap: 26, bottom: 10 };
+export type ScalarValue = Extract<Value, { kind: 'scalar' }>;
+export const VALUE_ROW_H = VALUE.h + VALUE.rowGap;
+export interface ValueBox { key: string; frame: number; name: string; value: ScalarValue; x: number; y: number; w: number; h: number }
+// A frame row and its value box share this key: the arrow and the hover link find the box from the row.
+export const valueKey = (frame: number, name: string) => `${frame}:${name}`;
+// Which variables get a box: plain values only. A pointer already has its object's box to point at, a function or a
+// class is not a value the program can compute with, and the returned value is not a variable of the frame.
+export const hasValueBox = (v: Value): v is ScalarValue => v.kind === 'scalar';
+export function valueBoxes(event: TraceEvent): ValueBox[] {
+  const out: ValueBox[] = [];
+  event.frames.forEach((f, frame) => {
+    for (const [name, value] of Object.entries(f.locals)) {
+      if (!hasValueBox(value)) continue;
+      const i = out.length, col = i % VALUE.cols, row = Math.floor(i / VALUE.cols);
+      out.push({ key: valueKey(frame, name), frame, name, value, w: VALUE.w, h: VALUE.h,
+        x: GEOM.pad + col * (VALUE.w + VALUE.gap), y: VALUE.top + row * VALUE_ROW_H });
+    }
+  });
+  return out;
+}
+// Height the value band takes above everything else, so the heap rows start below it. The number of rows comes from the
+// whole trace, not from this step: a variable appearing must not push every object on the canvas down one row.
+export const valueBandH = (rows: number) => (rows ? VALUE.top + rows * VALUE_ROW_H - VALUE.rowGap + VALUE.bottom : 0);
+// The most rows any step of this trace needs.
+export function valueRowsOf(trace: Trace): number {
+  let rows = 0;
+  for (const e of trace.events) {
+    let n = 0;
+    for (const f of e.frames) for (const v of Object.values(f.locals)) if (hasValueBox(v)) n++;
+    rows = Math.max(rows, Math.ceil(n / VALUE.cols));
+  }
+  return rows;
+}
 export interface Scene {
   lanes: SceneLane[]; boxes: Record<string, Box>; links: Link[];
   tags: Record<string, string[]>;   // heap id -> variable names pointing at it
+  values: ValueBox[];               // one box per variable holding a plain value (see VALUE)
   nulls: string[];                  // variables currently null
   graph?: GraphSpec;
   adjGroups?: AdjGroup[];           // adjacency-list graphs drawn as circles (vertices are synthetic ids, not heap objects)
@@ -126,11 +165,12 @@ export interface LayoutState { laneOf: Map<string, number>; headOf: Map<number, 
   // are drawn as vertices from the first event.
   graphTypes?: Map<string, string[]>;
   adjOf?: Map<string, 0 | 1>;          // array ids that are adjacency lists at some point in this trace, with their index base, so they are drawn as graphs from the first event
-  matOf?: Set<string> }                // array ids that are matrices at some point in this trace, so a grid built row by row is a grid from its first row
+  matOf?: Set<string>;                 // array ids that are matrices at some point in this trace, so a grid built row by row is a grid from its first row
+  valueRows?: number }                 // rows of value boxes the tallest step of this trace needs, so the band never changes height
 export const newLayoutState = (): LayoutState => ({ laneOf: new Map(), headOf: new Map(), rank: new Map(), tx: new Map(), gx: new Map() });
 export const cloneLayoutState = (st: LayoutState): LayoutState => ({
   laneOf: new Map(st.laneOf), headOf: new Map(st.headOf), rank: new Map(st.rank), tx: new Map(st.tx), gx: new Map(st.gx),
-  tOrigin: st.tOrigin, gOrigin: st.gOrigin, gaOrigin: st.gaOrigin, graphTypes: st.graphTypes, adjOf: st.adjOf, matOf: st.matOf
+  tOrigin: st.tOrigin, gOrigin: st.gOrigin, gaOrigin: st.gaOrigin, graphTypes: st.graphTypes, adjOf: st.adjOf, matOf: st.matOf, valueRows: st.valueRows
 });
 
 interface Structure { kind: 'list' | 'array'; ids: string[]; type: string; end?: SceneLane['end']; endTo?: string }
@@ -372,6 +412,8 @@ function graphLinksFor(vids: string[], edges: Map<string, string[]>, count: Map<
 
 export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<number, number>, route = true): Scene {
   const heap = event.heap, ids = Object.keys(heap);
+  // The value band sits at the very top, so the heap rows (and the arrows between them) start below it.
+  const values = valueBoxes(event), valuesH = valueBandH(state.valueRows ?? Math.ceil(values.length / VALUE.cols));
   // First-seen order keeps lane choice deterministic. IDs are encounter order, but we do not rely on that.
   for (const id of ids) if (!state.rank.has(id)) state.rank.set(id, state.rank.size);
   const rank = (id: string) => state.rank.get(id) ?? 0;
@@ -464,7 +506,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   });
   // Second pass only: rows whose re-routed arrows need a wider channel under them grow by that much.
   if (extra) for (const [lane, e] of extra) { const r = rowOf.get(lane); if (r !== undefined) rowH[r] += e; }
-  const rowTop: number[] = []; rowH.reduce((acc, h, r) => { rowTop[r] = acc; return acc + h; }, 0);
+  const rowTop: number[] = []; rowH.reduce((acc, h, r) => { rowTop[r] = acc; return acc + h; }, valuesH);
   structures.forEach((s, i) => {
     const lane = laneFor[i], row = rowOf.get(lane)!, y = rowTop[row] + GEOM.tagH;
     lanes.push({ lane, row, kind: s.kind, ids: s.ids, type: s.type, end: s.end, endTo: s.endTo });
@@ -488,7 +530,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     }
   });
 
-  const lanesH = Math.max(LANE_H, rowH.reduce((a, b) => a + b, 0)) + 12;
+  const lanesH = Math.max(LANE_H, rowH.reduce((a, b) => a + b, 0)) + 12 + valuesH;
   const cardIds = ids.filter((id) => !boxes[id] && !vertexSet.has(id) && !gs.collapsed.has(id) && !adjHidden.has(id) && !matHidden.has(id)).sort((a, b) => rank(a) - rank(b));
   const wrapW = Math.max(width, 1000);
   // With a tree, plain object cards (like the table that owns the arrays) go in a band just above the arrays that hold pointers,
@@ -497,7 +539,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   const above = firstPtrRow >= 0 && Object.keys(heap).some((id) => isRecord(heap[id]) && !boxes[id]
     && Object.values(heap[id].fields ?? {}).some((v) => v.kind === 'ref' && heap[v.id] && isArray(heap[v.id]) && boxes[v.id]));
   const splitY = above ? rowTop[firstPtrRow] : 0;
-  let cx = GEOM.pad, cy = (above ? splitY : occupied.length ? lanesH : 0) + GEOM.tagH, crow = 0, totalH = lanesH;
+  let cx = GEOM.pad, cy = (above ? splitY : occupied.length ? lanesH : valuesH) + GEOM.tagH, crow = 0, totalH = lanesH;
   // Record cards that point at records of their own type (tree nodes) are laid out as a tree: children
   // below parents, roots in the order the arrays point at them, so lines do not cross.
   const cardSet = new Set(cardIds), kidsOf = new Map<string, string[]>(), hasParent = new Set<string>();
@@ -552,7 +594,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     for (const b of Object.values(boxes)) if (b.kind !== 'card' && b.y >= splitY) b.y += bandH;
     totalH = bandH + lanesH;
     if (treeIds.length) placeTree(GEOM.pad, bandH + lanesH + GEOM.tagH);
-  } else if (treeIds.length) placeTree(flatIds.length ? cx : GEOM.pad, (occupied.length ? lanesH : 0) + GEOM.tagH);
+  } else if (treeIds.length) placeTree(flatIds.length ? cx : GEOM.pad, (occupied.length ? lanesH : valuesH) + GEOM.tagH);
   if (!treeIds.length) { state.tx.clear(); state.tOrigin = undefined; }
 
   // M6 graph mode: vertices in layers (distance from a root), crossings reduced, positions remembered by id.
@@ -628,6 +670,8 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     n.items!.forEach((v, cell) => { if (v.kind === 'ref' && boxes[v.id]) links.push({ from: id, cell, to: v.id, ...atOf(v) }); });
   }
 
+  // The value band is as wide as the boxes it holds at this step (never wider than the heap content).
+  if (values.length) width = Math.max(width, GEOM.pad * 2 + Math.min(values.length, VALUE.cols) * (VALUE.w + VALUE.gap) - VALUE.gap);
   const tags: Record<string, string[]> = {}, nulls: string[] = [];
   for (const f of event.frames) for (const [name, v] of Object.entries(f.locals)) {
     const label = f.depth === 0 ? name : `${f.function}:${name}`;
@@ -645,7 +689,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   const adjGroups: AdjGroup[] = adjSpecs.map((a) => ({ outer: a.outer, label: `${(adjNameOf.get(a.outer) ?? []).join(', ') || a.outer} (${heap[a.outer].type})`,
     vertices: a.lists.map((_, i) => `${a.outer}#${i + a.base}`) }));
   // Tall enough for the arrows as well as the boxes: a curve that runs under a row used to be drawn outside the SVG and clipped.
-  return { lanes, boxes, links: graphLinks.length ? [...links, ...graphLinks] : links, tags, nulls, cards: [...cardIds, ...gs.vertices], graph: gs,
+  return { lanes, boxes, links: graphLinks.length ? [...links, ...graphLinks] : links, tags, values, nulls, cards: [...cardIds, ...gs.vertices], graph: gs,
     adjGroups, undrawn, width, height: Math.max(totalH + 40, routed.maxY + 24) };   // room for same-row arrows that drop under the row
 }
 
@@ -661,6 +705,7 @@ export function graphTypesOf(trace: Trace): Map<string, string[]> {
 }
 export function buildScenes(trace: Trace): Scene[] {
   const state = newLayoutState(); state.graphTypes = graphTypesOf(trace); state.adjOf = adjacencyOf(trace); state.matOf = matrixOf(trace);
+  state.valueRows = valueRowsOf(trace);
   return trace.events.map((e) => buildScene(e, state));
 }
 
@@ -674,7 +719,7 @@ export function sceneCache(trace: Trace): SceneCache {
   // Scenes are laid out in order so lane choices carry forward, but arrow routing (the costly part) is done only for a scene that is asked for, from the lane state just before it.
   const upTo = (i: number) => {
     while (scenes.length <= i && scenes.length < trace.events.length) {
-      state.graphTypes ??= graphTypesOf(trace); state.adjOf ??= adjacencyOf(trace); state.matOf ??= matrixOf(trace);
+      state.graphTypes ??= graphTypesOf(trace); state.adjOf ??= adjacencyOf(trace); state.matOf ??= matrixOf(trace); state.valueRows ??= valueRowsOf(trace);
       snaps.push(clone(state)); scenes.push(buildScene(trace.events[scenes.length], state, undefined, false));
     }
   };

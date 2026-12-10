@@ -1,21 +1,33 @@
 // "How the work grows": run the recorded program again at several input sizes through the backend's counting
 // mode (POST /api/count: no recording, just line runs and calls), then show the counts, a chart and the closest growth
 // curve (growth.ts). The verdict is an estimate from the sizes actually run, and says so.
+//
+// Everything this run counts is handed to the rest of the Cost tab as one SweepReport: the counts at each size, and each
+// line's own counts at each size, which is what lets the class panel above measure the class of the program and of every
+// line instead of reading them off the code.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Trace } from '../types';
-import { MAIN_CLASSES, SIZES, findSizeKnobs, fitGrowth, modelLabel, modelName, span, withKnob } from '../growth';
-import type { Fit } from '../growth';
+import { MAIN_CLASSES, SIZES, findSizeKnobs, fitGrowth, flatWork, knobLabel, modelLabel, modelName, span, withKnob } from '../growth';
+import type { Fit, Metric, SweepReport } from '../growth';
 import { errorText, isHosted, noteHealth, postRun, VisitorCheckError } from '../api';
 import { Info } from './Info';
 
-interface Run { n: number; status: string; lines: number | null; calls: number | null; ms: number; error?: string }
-type Metric = 'lines' | 'calls';
+interface Run { n: number; status: string; lines: number | null; calls: number | null; ms: number; error?: string;
+  perLine: Record<number, number> | null }
 const MAX_RUNS = 24, SLOW_RUN_MS = 2500, BUDGET_MS = 30000;
 // 1,000 · 10k · 2.5M · 1B: short labels, a decimal only when it says something (1M, not 1.0M).
 const short = (x: number) => (Number.isInteger(x) || x >= 10 ? String(Math.round(x)) : x.toFixed(1));
-const fmt = (v: number) => (v >= 1e9 ? `${short(v / 1e9)}B` : v >= 1e6 ? `${short(v / 1e6)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v.toLocaleString());
+const fmt = (v: number) => (v >= 1e12 ? v.toExponential(0).replace('e+', 'e') : v >= 1e9 ? `${short(v / 1e9)}B`
+  : v >= 1e6 ? `${short(v / 1e6)}M` : v >= 1e4 ? `${Math.round(v / 1e3)}k` : v.toLocaleString());
+// At most five labels on an axis: a log scale over a wide range has a tick per decade, and fifty of them printed on top
+// of each other read as one grey block.
+function thin(ticks: number[], most = 5): number[] {
+  if (ticks.length <= most) return ticks;
+  const step = Math.ceil(ticks.length / most);
+  return ticks.filter((_, i) => i % step === 0 || i === ticks.length - 1);
+}
 
-export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (points: { n: number; work: number }[]) => void }) {
+export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (report: SweepReport | null) => void }) {
   const language = /g\+\+|gcc|clang|c\+\+/i.test(trace.runtime.implementation) ? 'cpp' : 'python';
   // What the size is: the input the program reads, a number in its code (a loop bound, a recursion depth), or the length
   // of a list of numbers it works on. The first is the one "Measure growth" uses; the reader can pick another.
@@ -55,7 +67,10 @@ export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (poin
         }
         if (!res.ok) { setNote(await errorText(res)); break; }
         const r = await res.json();
-        const run: Run = { n, status: r.status, lines: r.lines, calls: r.calls, ms: r.ms ?? 0, error: r.error?.type };
+        // The counts of every line that ran at this size: what the class panel measures a single line's class from.
+        const perLine = r.per_line && typeof r.per_line === 'object'
+          ? Object.fromEntries(Object.entries(r.per_line as Record<string, unknown>).map(([k, v]) => [Number(k), Number(v)])) : null;
+        const run: Run = { n, status: r.status, lines: r.lines, calls: r.calls, ms: r.ms ?? 0, error: r.error?.type, perLine };
         done.push(run); setRuns([...done]);
         if (r.status !== 'ok') {
           setNote(r.status === 'timeout' ? `Stopped: n = ${n} took longer than 5 seconds.`
@@ -73,17 +88,36 @@ export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (poin
 
   const ok = runs.filter((r) => r.status === 'ok' && r[metric] !== null);
   const growth = useMemo(() => (ok.length ? fitGrowth(ok.map((r) => ({ n: r.n, work: r[metric] as number }))) : null), [runs, metric]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The sizes the class curve above is drawn against. Always the lines run, whichever measure this section is showing:
-  // the class is about the work done, and the curve it is drawn with counts lines.
+  const work = ok.map((r) => ({ n: r.n, work: r[metric] as number }));
+  // The work did not move with the size: the number being varied is not what this program grows with. Saying it here is
+  // what stops a flat measurement from being read as the program's class.
+  const flat = flatWork(work) && knobs.length > 1;
+  // What the class panel above draws and measures: the counts at every size that ran, and each line's own counts.
+  const report = useMemo<SweepReport | null>(() => {
+    const good = runs.filter((r) => r.status === 'ok' && r.lines !== null);
+    if (!good.length || !knobs[pick]) return null;
+    const perLine = new Map<number, { n: number; work: number }[]>();
+    for (const r of good) {
+      for (const [line, count] of Object.entries(r.perLine ?? {})) {
+        const list = perLine.get(Number(line)) ?? [];
+        list.push({ n: r.n, work: Number(count) });
+        perLine.set(Number(line), list);
+      }
+    }
+    return {
+      knob: knobLabel(knobs[pick]),
+      points: good.map((r) => ({ n: r.n, work: r.lines as number })),
+      perLine: [...perLine].map(([line, points]) => ({ line, points })),
+    };
+  }, [runs, pick, knobs]);
   const reported = useRef('');
   useEffect(() => {
     if (!onMeasured) return;
-    const points = ok.filter((r) => r.lines !== null).map((r) => ({ n: r.n, work: r.lines as number }));
-    const key = points.map((p) => `${p.n}=${p.work}`).join(',');
+    const key = JSON.stringify(report);
     if (key === reported.current) return;
     reported.current = key;
-    onMeasured(points);
-  }, [runs, metric, onMeasured]); // eslint-disable-line react-hooks/exhaustive-deps
+    onMeasured(report);
+  }, [report, onMeasured]);
   const word = metric === 'lines' ? 'lines run' : 'calls';
   // A log scale by default once the counts span more than a hundredfold: then an exponential is a straight line and
   // the small sizes stay visible. The reader can switch it either way.
@@ -141,8 +175,10 @@ export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (poin
         <p className="growth-warn">Runs this program again at each size, up to {MAX_RUNS} times{language === 'cpp' ? ', each compiled and run natively' : ''}. Use it only on programs that are safe to rerun.</p>
         {running && <p className="growth-msg" role="status" data-testid="growth-progress">Running… {runs.length} size{runs.length === 1 ? '' : 's'} so far{runs.length ? `, last n = ${runs[runs.length - 1].n}` : ''}.</p>}
         {note && <p className="growth-msg" data-testid="growth-note">{note}</p>}
+        {flat && <p className="growth-msg" data-testid="growth-flat">The count did not change with the size: {knobs[pick] && knobLabel(knobs[pick])} is not
+          what this program grows with. Pick another size above and measure again.</p>}
         {growth && !running && <Verdict growth={growth} word={word} sizes={ok.map((r) => r.n)}/>}
-        {growth && ok.length >= 2 && <Chart points={ok.map((r) => ({ n: r.n, work: r[metric] as number }))} fit={growth.enough && !growth.poor ? growth.best : null} word={word} log={log}/>}
+        {growth && ok.length >= 2 && <Chart points={work} fit={growth.enough && !growth.poor ? growth.best : null} word={word} log={log}/>}
         {growth && growth.enough && <Classes growth={growth} sizes={ok.map((r) => r.n)} word={word}/>}
         {runs.length > 0 && <div className="growth-table-wrap"><table className="cost-table" data-testid="growth-table">
           <thead><tr><th scope="col">n</th><th scope="col">Lines run</th><th scope="col">Calls</th><th scope="col">Time</th><th scope="col">Result</th></tr></thead>
@@ -202,9 +238,10 @@ function Chart({ points, fit, word, log }: { points: { n: number; work: number }
   const sx = (n: number) => L + (n / maxN) * (W - L - R);
   const sy = log ? (y: number) => H - B - (Math.log10(Math.max(1, Math.min(y, 10 ** decades))) / decades) * (H - B - T)
     : (y: number) => H - B - (Math.min(y, maxY * 1.15) / maxY) * (H - B - T);
+  // The dotted curve is the fitted shape drawn through the sizes that ran, never past them.
   const curve = fit ? Array.from({ length: 81 }, (_, k) => minN + ((maxN - minN) * k) / 80)
     .map((n, k) => `${k ? 'L' : 'M'} ${sx(n).toFixed(1)} ${sy(Math.max(log ? 1 : 0, fit.predict(n))).toFixed(1)}`).join(' ') : '';
-  const grid = log ? Array.from({ length: decades + 1 }, (_, k) => 10 ** k) : [0, maxY];
+  const grid = thin(log ? Array.from({ length: decades + 1 }, (_, k) => 10 ** k) : [0, maxY]);
   return <svg className="growth-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${word} against n for ${points.length} sizes${log ? ', log scale' : ''}`} data-testid="growth-chart" data-scale={log ? 'log' : 'linear'}>
     {grid.map((g) => <g key={g}><line className="grid" x1={L} y1={sy(g)} x2={W - R} y2={sy(g)}/>
       <text className="tick" x={L - 8} y={sy(g) + 4} textAnchor="end">{fmt(g)}</text></g>)}
