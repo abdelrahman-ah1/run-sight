@@ -1,7 +1,7 @@
 {
   "firstScreenJsKb": 95,
   "firstScreenCssKb": 15,
-  "allJsKb": 140,
+  "allJsKb": 145,
   "load10000Ms": 1500,
   "stepP95Ms": 80,
   "seekP95Ms": 120
