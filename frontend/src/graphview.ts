@@ -43,8 +43,8 @@ function pairOf(heap: Record<string, HeapNode>, v: Value): [number, number] | nu
 
 // The weighted adjacency list this snapshot holds, or null. Shape first: rows of pairs whose first element is a vertex.
 export function weightedAdjSpec(event: TraceEvent): WeightedAdj | null {
-  const heap = event.heap, named = new Map<string, string>();
-  for (const f of event.frames) for (const [k, v] of Object.entries(f.locals)) { const id = refId(v); if (id && !named.has(id)) named.set(id, k); }
+  const heap = event.heap, byName = new Map<string, string>();
+  for (const f of event.frames) for (const [k, v] of Object.entries(f.locals)) { const id = refId(v); if (id && !byName.has(k)) byName.set(k, id); }
   for (const [id, n] of Object.entries(heap)) {
     if (!isArr(n)) continue;
     const items = n.items!;
@@ -66,7 +66,7 @@ export function weightedAdjSpec(event: TraceEvent): WeightedAdj | null {
     if (!ok) continue;
     // dist and parent: int arrays of the same length, named by the program. Shape cannot tell them apart, so the name
     // decides and the decision says so.
-    const intArrays = (k: string[]) => k.map((name) => named.get(name)).filter((x): x is string => !!x && isArr(heap[x]) && (heap[x].items ?? []).length === count);
+    const intArrays = (k: string[]) => k.map((name) => byName.get(name)).filter((x): x is string => !!x && isArr(heap[x]) && (heap[x].items ?? []).length === count);
     const distId = intArrays(['dist', 'distance', 'd']).find((x) => (heap[x].items ?? []).every((v) => intOf(v) !== null)) ?? null;
     const parentId = intArrays(['parent', 'par', 'prev', 'pred']).find((x) => x !== distId && (heap[x].items ?? []).every((v) => intOf(v) !== null)) ?? null;
     return { outer: id, rows: rows as string[], n: count, edges, distId, parentId,

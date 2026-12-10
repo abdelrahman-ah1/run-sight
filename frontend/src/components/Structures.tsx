@@ -293,7 +293,11 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
             </g>
             {linksFrom(id).map((l) => {
               const d = linkPath(l, scene.boxes);
-              return d && <path key={linkKey(l)} className={arrowCls(l)} data-from={l.from} data-to={l.to} d={d} markerEnd={arrowHead(l)}/>;
+              // A graph edge carries its weight at the midpoint (the dijkstra view); the path is in this card's own
+              // coordinates, so the label is moved into them too.
+              return d && <g key={linkKey(l)}>
+                <path className={arrowCls(l)} data-from={l.from} data-to={l.to} d={d} markerEnd={arrowHead(l)} markerStart={l.both ? arrowHead(l) : undefined}/>
+                {l.label && l.mid && <text className="edge-label" x={Math.round(l.mid.x - b.x)} y={Math.round(l.mid.y - 4 - b.y)} textAnchor="middle">{l.label}</text>}</g>;
             })}
           </g>;
         })}
