@@ -109,7 +109,9 @@ export function App() {
   useEffect(() => {
     if (embedded) return;
     const wanted = wantedExample(location.search);
-    if (wanted) void example(wanted);
+    // Into the editor too: a reader who followed a link from a content page gets the program that made the recording,
+    // ready to change and run, instead of a note saying the editor holds a different program.
+    if (wanted) void example(wanted, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
