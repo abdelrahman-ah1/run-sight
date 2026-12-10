@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeVertex, buildGraphScene, graphLayout, graphSource, weightedAdjSpec } from '../src/graphview';
+import { activeVertex, buildGraphScene, graphLayout, graphSource, settledAt, weightedAdjSpec } from '../src/graphview';
 import type { HeapNode, TraceEvent, Value } from '../src/types';
 
 // The graph his dijkstra program builds, as the recorder hands it over: adj is five rows of (to, weight) pairs, and dist
@@ -86,5 +86,41 @@ describe('the weighted adjacency list', () => {
     plain.heap.r0 = { type: 'list', items: [int(1), int(2)] } as HeapNode;   // vertex numbers, not pairs
     expect(weightedAdjSpec(plain)).toBeNull();
     expect(buildGraphScene(plain)).toBeNull();
+  });
+});
+
+describe('settledAt', () => {
+  // A two-vertex weighted list, so the detector sees a graph, plus the `u` local the active vertex comes from.
+  const graph = {
+    A: { kind: 'list', items: [{ kind: 'ref', id: 'r0' }, { kind: 'ref', id: 'r1' }] },
+    r0: { kind: 'list', items: [{ kind: 'ref', id: 'p0' }] },
+    r1: { kind: 'list', items: [{ kind: 'ref', id: 'p1' }] },
+    p0: { kind: 'list', items: [{ kind: 'scalar', value: 1 }, { kind: 'scalar', value: 1 }] },
+    p1: { kind: 'list', items: [{ kind: 'scalar', value: 0 }, { kind: 'scalar', value: 1 }] },
+  } as any;
+  const ev = (u: number | null) => ({ line: 1, globals: {}, heap: graph, frames: [{ id: 'v0', locals: u === null ? {} : { u: { kind: 'scalar', value: u } } }] }) as any;
+  // Vertex 0 is active at steps 1 and 2, vertex 1 from step 3 on, so each is settled on the step after it was active.
+  const events = [ev(null), ev(0), ev(0), ev(1), ev(1)];
+
+  it('grows one vertex per popped step and keeps each step its own set', () => {
+    expect([...settledAt(events, 0)]).toEqual([]);
+    expect([...settledAt(events, 1)]).toEqual([]);
+    expect([...settledAt(events, 2)]).toEqual([0]);
+    expect([...settledAt(events, 3)]).toEqual([0]);
+    expect([...settledAt(events, 4)]).toEqual([0, 1]);
+  });
+
+  it('scrubbing backwards does not reuse the later set', () => {
+    settledAt(events, 4);
+    expect([...settledAt(events, 2)]).toEqual([0]);
+    expect([...settledAt(events, 1)]).toEqual([]);
+    expect([...settledAt(events, 4)]).toEqual([0, 1]);
+  });
+
+  it('is stable across repeated reads and saturates past the end', () => {
+    const a = settledAt(events, 4);
+    expect(settledAt(events, 4)).toBe(a);
+    expect([...settledAt(events, 99)]).toEqual([0, 1]);
+    expect([...settledAt([], 0)]).toEqual([]);
   });
 });

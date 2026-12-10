@@ -158,3 +158,23 @@ export function buildGraphScene(event: TraceEvent, opts: GraphSceneInput = {}): 
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
+
+// Which vertices the run has already expanded, as of one step. A vertex that was the active one on an earlier step has
+// been popped and settled, so the set is built by walking the recording forward once and remembering the set at every
+// step. Each step stores its own immutable set, so scrubbing backwards reads that step's set and never a later one.
+const settledCache = new WeakMap<readonly TraceEvent[], Set<number>[]>();
+export function settledAt(events: readonly TraceEvent[], index: number): ReadonlySet<number> {
+  const empty: ReadonlySet<number> = new Set<number>();
+  if (!events.length || index < 0) return empty;
+  let sets = settledCache.get(events);
+  if (!sets) { sets = []; settledCache.set(events, sets); }
+  let cur = sets.length ? sets[sets.length - 1] : new Set<number>();
+  for (let j = sets.length; j <= index && j < events.length; j++) {
+    if (j > 0) {
+      const before = events[j - 1], spec = weightedAdjSpec(before), was = spec ? activeVertex(spec, before) : null;
+      if (was !== null && !cur.has(was)) { const next = new Set(cur); next.add(was); cur = next; }
+    }
+    sets[j] = cur;
+  }
+  return sets[Math.min(index, sets.length - 1)] ?? empty;
+}

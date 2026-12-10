@@ -45,8 +45,8 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, nullWord = 'None', source = '', onHoverNames }: {
-  scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; nullWord?: string; source?: string; onHoverNames?: (names: string[]) => void
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', onHoverNames }: {
+  scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; onHoverNames?: (names: string[]) => void
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -55,7 +55,7 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const struct = useMemo(() => (structView ? structureDecision(event) : null), [structView, event]);
   // A pointer tree first; when the pointers make no tree but the step holds a weighted adjacency list (a dijkstra run),
   // the same view draws that graph instead of stepping aside.
-  const structScene = useMemo(() => (struct ? buildStructureScene(event) ?? buildGraphScene(event) : null), [struct, event]);
+  const structScene = useMemo(() => (struct ? buildStructureScene(event) ?? buildGraphScene(event, { settled }) : null), [struct, event, settled]);
   const scene = structScene ?? memoryScene;
   const prevScene = structView ? undefined : memoryPrevScene;
   // UI step 4: hover linking. Pointing at a variable row or at an object highlights the object, every variable row that
