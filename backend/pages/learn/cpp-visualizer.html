@@ -46,18 +46,19 @@
   footer { margin-top:3rem; padding-top:1rem; border-top:1px solid var(--line); font-size:.9rem; color:var(--muted); }
 </style>
 
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://runsight.tech/learn/cpp-visualizer#article","headline":"C++ visualizer: pointers, objects and memory errors | RunSight","description":"Record a C++ program once, then step through pointers, structs and heap blocks. AddressSanitizer findings appear in the same replay.","url":"https://runsight.tech/learn/cpp-visualizer","mainEntityOfPage":"https://runsight.tech/learn/cpp-visualizer","inLanguage":"en","image":"https://runsight.tech/brand/og.png","author":{"@type":"Person","name":"Abdelrahman Ahmed Abdelazeez","url":"https://www.linkedin.com/in/abdelrahman-a-azeez","sameAs":["https://www.linkedin.com/in/abdelrahman-a-azeez","https://github.com/abdelrahman-ah1"]},"publisher":{"@type":"Organization","name":"RunSight","url":"https://runsight.tech/","alternateName":"RunSight code visualizer","sameAs":["https://github.com/abdelrahman-ah1/run-sight"]},"datePublished":"2026-12-05","dateModified":"2026-12-06"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RunSight","item":"https://runsight.tech/"},{"@type":"ListItem","position":2,"name":"C++ visualizer","item":"https://runsight.tech/learn/cpp-visualizer"}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle","@id":"https://runsight.tech/learn/cpp-visualizer#article","headline":"C++ visualizer: pointers, objects and memory errors | RunSight","description":"Record a C++ program once, then step through pointers, structs and heap blocks. AddressSanitizer findings appear in the same replay.","url":"https://runsight.tech/learn/cpp-visualizer","mainEntityOfPage":"https://runsight.tech/learn/cpp-visualizer","inLanguage":"en","image":"https://runsight.tech/brand/og.png","author":{"@type":"Person","name":"Abdelrahman Ahmed Abdelazeez","url":"https://www.linkedin.com/in/abdelrahman-a-azeez","sameAs":["https://www.linkedin.com/in/abdelrahman-a-azeez","https://github.com/abdelrahman-ah1"]},"publisher":{"@type":"Organization","name":"RunSight","url":"https://runsight.tech/","alternateName":"RunSight code visualizer","sameAs":["https://github.com/abdelrahman-ah1/run-sight"]},"datePublished":"2026-12-05","dateModified":"2026-12-11"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"RunSight","item":"https://runsight.tech/"},{"@type":"ListItem","position":2,"name":"C++ visualizer","item":"https://runsight.tech/learn/cpp-visualizer"}]}]}</script>
 </head>
 <body><main>
 <nav><a href="/">RunSight</a><a href="/learn/python-visualizer">Python visualizer</a><a href="/learn/cpp-visualizer">C++ visualizer</a><a href="/learn/aliasing">Aliasing</a></nav>
 <h1>C++ visualizer: pointers, objects and memory errors</h1>
 <p class="lede">Record a C++ program once, then step through it with pointers, structs, arrays and heap blocks drawn where they live. The same replay shows what AddressSanitizer found.</p>
+<p>Start with a recording: <a href="/?example=cpp_01_linked_list_swap">a linked list being built and swapped</a>, or <a href="/?example=cpp_04_binary_tree_insert">a binary tree being built</a>.</p>
 
 <h2>How a C++ recording is made</h2>
 <p>The program is compiled with debugging information and run under gdb, which steps it and saves the visible state before every line. A separate AddressSanitizer run checks the memory, and its findings are attached to the recording. Both passes write the same versioned JSON as the Python tracer, so the viewer is the same for both languages.</p>
 
 <h2>What the diagram shows</h2>
-<p>Pointers are arrows. A struct or an object is a box with one row per field, and a pointer field is an arrow out of that row, so a linked list or a tree is a chain of boxes you can follow. A vector or a two-dimensional array is drawn as a grid with row and column numbers, and a written cell shows its old value crossed out. Stack frames sit in their own column, so a local that points into a heap block shows the arrow crossing from the frame to the block.</p>
+<p>Pointers are arrows. A struct or an object is a box with one row per field, and a pointer field is an arrow out of that row, so a <a href="/?example=cpp_01_linked_list_swap">linked list</a> or a <a href="/?example=cpp_04_binary_tree_insert">tree</a> is a chain of boxes you can follow. A vector or a two-dimensional array is drawn as a grid with row and column numbers, and a written cell shows its old value crossed out. Stack frames sit in their own column, so a local that points into a heap block shows the arrow crossing from the frame to the block.</p>
 
 <h2>Memory errors, in the replay</h2>
 <p>A use after free shows the dangling pointer still pointing at a block that was already released, and the sanitizer finding is listed with the line that freed it. A double free, a leak, a null dereference and a stack overflow each appear as a finding on the step where they happened, so the error can be read in the same place as the state that caused it.</p>
@@ -67,7 +68,7 @@
 
 <div class="note">Recordings are capped by time, events, objects and output. A program that hits a limit still produces a replay that says which limit ended it.</div>
 
-<a class="open" href="/?example=cpp_04_binary_tree_insert">Open this recording</a>
+<a class="open" href="/?example=cpp_04_binary_tree_insert">Open the binary tree recording</a>
 <footer>RunSight records a Python or C++ program once, then replays it in the browser. <a href="/">Start on the first screen</a>.</footer>
 </main></body>
 </html>
