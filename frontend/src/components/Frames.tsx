@@ -1,6 +1,6 @@
 import type { Frame, TraceEvent, Value } from '../types';
 import type { Scene } from '../structures';
-import { GEOM, cellTop } from '../structures';
+import { GEOM, cellTop, valueKey } from '../structures';
 import { show } from '../changes';
 
 // Visualization plan A1-A3: the call stack drawn inside the structure diagram, as in Python Tutor.
@@ -51,6 +51,7 @@ const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…`
 
 export function FramesColumn({ event, prev, scene, nullWord }: { event: TraceEvent; prev?: TraceEvent; scene: Scene; nullWord: string }) {
   const { boxes } = layoutFrames(event), changed = changedRows(event, prev);
+  const vboxes = new Map(scene.values.map((v) => [v.key, v]));
   let arrowNo = 0;
   return <g className="frames" data-testid="frames">
     {boxes.map((fb, fi) => <g key={`${fb.frame.depth}:${fb.frame.function}`} className={`frame-box${fb.current ? ' current' : ' suspended'}`} data-testid={`frame-${fi}`}
@@ -63,6 +64,9 @@ export function FramesColumn({ event, prev, scene, nullWord }: { event: TraceEve
       {fb.rows.map((r, ri) => {
         const y = FRAMES.head + ri * FRAMES.row, cy = y + FRAMES.row / 2;
         const target = r.value.kind === 'ref' ? r.value.id : undefined, tb = target ? scene.boxes[target] : undefined;
+        // A plain value is drawn as its own box on the canvas, so the row keeps the name and points at the box, exactly
+        // as a reference row points at the object it refers to. A returned value is not a variable of the frame: no box.
+        const vb = target || r.isReturn ? undefined : vboxes.get(valueKey(fi, r.name));
         const isNull = r.value.kind === 'scalar' && r.value.value === null;
         const before = changed.get(`${fi}:${r.name}`), oldVal = before && before.kind === 'scalar' && r.value.kind === 'scalar' ? before : undefined;
         // Arrow from the dot to the variable's name tag above the target box (heap content is shifted right by FRAMES_W).
@@ -78,18 +82,25 @@ export function FramesColumn({ event, prev, scene, nullWord }: { event: TraceEve
           const end = into ? HEAP_TOP + tb.y + into.y - fb.y - 2 : tagTop - 2;
           const lane = Math.max(4 - fb.y, tagTop - 16 - 4 * (k % 4)), turn = FRAMES.w + 6 + 4 * (k % 6);
           path = `M ${sx} ${sy} L ${turn - 8} ${sy} Q ${turn} ${sy} ${turn} ${sy + Math.sign(lane - sy) * 8} L ${turn} ${lane + Math.sign(sy - lane) * 8} Q ${turn} ${lane} ${turn + 8} ${lane} L ${tx - 8} ${lane} Q ${tx} ${lane} ${tx} ${lane + 8} L ${tx} ${end}`;
+        } else if (vb) {
+          // Same route, but a value box has no name tag to land on: the arrow drops onto the box's top edge, in the middle.
+          const k = arrowNo++, sx = FRAMES.w - 10, sy = cy;
+          const bx = FRAMES_W - FRAMES.x + vb.x + vb.w / 2, boxTop = HEAP_TOP + vb.y - fb.y;
+          const lane = Math.max(4 - fb.y, boxTop - 18 - 3 * (k % 6)), turn = FRAMES.w + 6 + 4 * (k % 6);
+          path = `M ${sx} ${sy} L ${turn - 8} ${sy} Q ${turn} ${sy} ${turn} ${sy + Math.sign(lane - sy) * 8} L ${turn} ${lane + Math.sign(sy - lane) * 8} Q ${turn} ${lane} ${turn + 8} ${lane} L ${bx - 8} ${lane} Q ${bx} ${lane} ${bx} ${lane + 8} L ${bx} ${boxTop - 2}`;
         }
         return <g key={r.name} className={`frame-row${r.muted ? ' muted' : ''}${r.isReturn ? ' return' : ''}${changed.has(`${fi}:${r.name}`) ? ' changed-row' : ''}`}
-          data-testid={`var-${fi}-${r.name}`} data-target={target} data-name={r.isReturn ? undefined : r.name}>
+          data-testid={`var-${fi}-${r.name}`} data-target={target ?? vb?.key} data-name={r.isReturn ? undefined : r.name}>
           <title>{`${r.name}: ${target ? (r.value.kind === 'ref' && r.value.cell !== undefined ? `points to cell ${r.value.cell} of ${target}` : `refers to ${target}`) : show(r.value, nullWord, 80)}`}</title>
           <rect className="frame-row-bg" x="2" y={y} width={FRAMES.w - 4} height={FRAMES.row}/>
           <text className="frame-name" x="8" y={cy + 4}>{clip(r.name, 11)}</text>
           {target ? (tb ? <circle className="frame-dot" cx={FRAMES.w - 10} cy={cy} r="4"/> : <text className="frame-val" x={FRAMES.w - 8} y={cy + 4} textAnchor="end">→ {target}</text>)
+            : vb ? <circle className="frame-dot" cx={FRAMES.w - 10} cy={cy} r="4"/>
             : <text className={`frame-val${isNull ? ' null' : ''}`} x={FRAMES.w - 8} y={cy + 4} textAnchor="end">
               {oldVal !== undefined && <tspan className="old-val" data-testid="old-val">{clip(show(oldVal, nullWord, 8), 7)}</tspan>}{oldVal !== undefined && ' '}
               {r.muted ? (r.value.kind === 'opaque' && r.value.type === 'type' ? 'class' : r.value.kind === 'opaque' ? r.value.type.replace(/^builtin_function_or_method$/, 'function') : '')
                 : clip(show(r.value, nullWord, 14), 12)}</text>}
-          {path && <path className={`var-arrow${fb.current ? '' : ' quiet'}`} d={path} data-from={`${fi}:${r.name}`} data-to={target}
+          {path && <path className={`var-arrow${fb.current ? '' : ' quiet'}`} d={path} data-from={`${fi}:${r.name}`} data-to={target ?? vb?.key}
             markerEnd={fb.current ? 'url(#cv-var-head)' : 'url(#cv-var-head-quiet)'}/>}
         </g>;
       })}

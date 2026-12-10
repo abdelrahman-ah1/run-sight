@@ -29,13 +29,13 @@ test('arrows into an object in the first row keep their own lanes instead of sha
   const tag = (await page.locator('[data-testid="box-o1"] .tag').boundingBox())!;
   for (const l of lanes) expect(l.lane).toBeLessThan(tag.y);                // above the name tag they drop onto
 });
-test('recursion: stacked frames, the current one is marked, scalars are written in the rows', async ({ page }) => {
+test('recursion: stacked frames, the current one is marked, each scalar is its own box', async ({ page }) => {
   await load(page, '03_recursion');
   await page.getByLabel('Step timeline').fill('11');
   await expect(page.locator('.frame-box')).toHaveCount(4);
   await expect(page.locator('.frame-box.current')).toHaveCount(1);
   await expect(page.locator('.frame-box.current .frame-head')).toHaveText('factorial');
-  await expect(page.getByTestId('var-3-n').locator('.frame-val')).toHaveText('1');
+  await expect(page.getByTestId('value-3:n')).toContainText('1');      // n is drawn in a box of its own, not in the row
   await expect(page.locator('.frame-box.suspended .frame-line').first()).toHaveText('line 6');
 });
 test('the Variables button hides and shows the frames column', async ({ page }) => {

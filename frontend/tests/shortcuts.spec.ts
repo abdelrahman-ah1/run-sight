@@ -13,7 +13,7 @@ test('arrows, Shift+arrows, Home/End and the help list', async ({ page }) => {
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Shift+ArrowRight');                       // step over factorial(3)
   await expect(page.locator('.frame-box')).toHaveCount(1);
-  await expect(page.getByTestId('var-0-answer').locator('.frame-val')).toHaveText('6');
+  await expect(page.getByTestId('value-0:answer').locator('.value-text')).toHaveText('6');
   await page.keyboard.press('Home');
   await expect(step(page)).toHaveValue('0');
   await page.keyboard.press('End');

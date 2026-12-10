@@ -12,7 +12,7 @@ test('scalars: predicting x, a right answer and a wrong one, with a running scor
   await expect(page.getByTestId('predict-result')).toContainText('Right!');
   await expect(page.getByTestId('predict-score')).toHaveText('Score: 1 of 1');
   await page.getByRole('button', { name: 'Show the step' }).click();
-  await expect(page.getByTestId('var-0-x').locator('.frame-val')).toHaveText(/(^| )3$/);   // the old value 1 may show crossed out before it
+  await expect(page.getByTestId('value-0:x').locator('.value-text')).toHaveText('3');   // the old value 1 may show crossed out above it
   // The next step has its own question; any answer counts towards the score and shows a result.
   await page.getByRole('group', { name: 'Answers' }).getByRole('button').first().click();
   await expect(page.getByTestId('predict-result')).toBeVisible();
