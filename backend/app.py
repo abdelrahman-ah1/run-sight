@@ -913,7 +913,7 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 <a href="/learn/cpp-visualizer">C++ visualizer</a>
 <a href="/learn/aliasing">Python aliasing</a>
 </nav>
-<p class="rs-version">RunSight v1.1 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Local backend + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
+<p class="rs-version">RunSight v1.2 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Sandboxed execution + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
 </div>
 <style>
 .rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
