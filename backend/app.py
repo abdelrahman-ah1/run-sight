@@ -115,7 +115,7 @@ PAUSE = ops.Pause(os.environ.get("CODEVIZ_PAUSE_FILE", "").strip())
 # One log line per answer: endpoint, language, status, times and size, never code, input or addresses. On in public mode.
 RUN_LOG = setting_on("CODEVIZ_RUN_LOG", PUBLIC)
 # Named on the terms and privacy pages (public mode).
-CONTACT = os.environ.get("CODEVIZ_CONTACT", "").strip()
+CONTACT = os.environ.get("CODEVIZ_CONTACT", "support@runsight.tech").strip()
 # Optional error reports to Sentry, scrubbed of anything a visitor sent (backend/ops.py, scrub_event).
 SENTRY_DSN = os.environ.get("CODEVIZ_SENTRY_DSN", "").strip()
 
