@@ -293,15 +293,17 @@ class Guard:
 
 def content_security_policy():
     """Public mode: the page and everything it loads come from this server, except Cloudflare's Turnstile check when it
-    is on. No other site may frame the page. Styles may be inline (React and the editor set them)."""
+    is on and Microsoft Clarity's session recorder, which frontend/index.html loads: its inline loader is allowed by the
+    hash of that exact script text (change the snippet, change this hash), and the hosts it fetches are named below.
+    No other site may frame the page. Styles may be inline (React and the editor set them)."""
     turnstile = "https://challenges.cloudflare.com" if TURNSTILE else ""
     return "; ".join([
         "default-src 'self'",
-        f"script-src 'self' {turnstile}".strip(),
+        f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' https://*.clarity.ms {turnstile}".strip(),
         "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob:",
+        "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com",
         "font-src 'self' data:",
-        "connect-src 'self'",
+        "connect-src 'self' https://*.clarity.ms",
         f"frame-src {turnstile or chr(39) + 'none' + chr(39)}",
         "worker-src 'self' blob:",
         "object-src 'none'",
