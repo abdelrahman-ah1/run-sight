@@ -94,7 +94,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
   }
   const hosted = isHosted(), paused = backend.state === 'online' && backend.paused.includes(language);
 
-  return <section className={`panel run-panel${collapsed ? ' collapsed' : ''}`} aria-label="Run your code">
+  return <section className={`panel run-panel${collapsed ? ' collapsed' : ''}`} aria-label="Run your code" data-clarity-mask="true">
     <div className="run-head"><h2>Write code <small>{LANGUAGE_NAMES[language]} · {hosted ? 'runs on the server, in a sandbox' : 'runs on this computer'}</small></h2>
     <span className={`backend-badge ${backend.state}`} role="status" data-testid="backend-state">{backend.state === 'online'
       ? `${hosted ? 'Server' : 'Backend'} online${backend.python ? ` · Python ${backend.python}` : ''}`
