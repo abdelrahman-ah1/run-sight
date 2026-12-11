@@ -153,7 +153,7 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
         {event.truncated.length > 0 && <span className="warning">Snapshot omissions: {event.truncated.join(', ')}</span>}</>
         : <b>No snapshots captured. The run status and final output still apply.</b>}</div>
     </div>
-    <div className="replay-grid">
+    <div className="replay-grid" data-clarity-mask="true">
       <div className="col-left">
         {event && <Source lines={lines} line={event.line} ranLine={summary?.ranLine} highlightNames={hoverNames} kind={event.event} breakpoints={breakpoints}
           onToggleBreakpoint={onToggleBreakpoint} counts={counts} maxCount={maxCount} onToggleCounts={() => setShowCounts((v) => !v)}/>}
