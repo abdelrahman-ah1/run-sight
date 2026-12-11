@@ -220,7 +220,7 @@ class PublicOps(unittest.TestCase):
         self.assertNotIn("{{", page)
         status, _, raw = s.get("/terms")
         self.assertEqual((status, "{{" in raw.decode(), "help@example.org" in raw.decode()), (200, False, True))
-        unnamed = self.server()
+        unnamed = self.server(CODEVIZ_CONTACT="")   # the fallback is for a server that names no address at all
         self.assertIn("no contact address has been set", unnamed.get("/privacy")[2].decode())
 
     def test_learn_pages(self):
