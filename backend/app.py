@@ -293,17 +293,23 @@ class Guard:
 
 def content_security_policy():
     """Public mode: the page and everything it loads come from this server, except Cloudflare's Turnstile check when it
-    is on and Microsoft Clarity's session recorder, which frontend/index.html loads: its inline loader is allowed by the
-    hash of that exact script text (change the snippet, change this hash), and the hosts it fetches are named below.
+    is on, Microsoft Clarity's session recorder, and Google Tag Manager. Both loaders are inline scripts written into every
+    page (frontend/index.html and backend/pages/*.html): each is allowed by the hash of that exact script text, so change a
+    snippet and its hash here must change with it. The hosts below are the ones those loaders fetch: Clarity's, and Google
+    Tag Manager with the Google Analytics tag configured inside the container (googletagmanager.com for the container,
+    google-analytics.com and analytics.google.com for the hits, doubleclick for its advertising identifiers).
     No other site may frame the page. Styles may be inline (React and the editor set them)."""
     turnstile = "https://challenges.cloudflare.com" if TURNSTILE else ""
     return "; ".join([
         "default-src 'self'",
-        f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' https://*.clarity.ms {turnstile}".strip(),
+        f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' "
+        f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' https://*.clarity.ms https://www.googletagmanager.com {turnstile}".strip(),
         "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com",
+        "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com https://www.googletagmanager.com "
+        "https://*.google-analytics.com https://*.g.doubleclick.net",
         "font-src 'self' data:",
-        "connect-src 'self' https://*.clarity.ms",
+        "connect-src 'self' https://*.clarity.ms https://www.googletagmanager.com https://*.google-analytics.com "
+        "https://*.analytics.google.com https://*.g.doubleclick.net",
         f"frame-src {turnstile or chr(39) + 'none' + chr(39)}",
         "worker-src 'self' blob:",
         "object-src 'none'",
