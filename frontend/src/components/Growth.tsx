@@ -149,8 +149,10 @@ export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (repo
             {shown.map(({ k, i }) => <label key={`${k.kind}-${i}`} className={`growth-knob${i === pick ? ' picked' : ''}`} title={k.label}>
               <input type="radio" name="growth-knob" value={i} checked={i === pick} disabled={running}
                 onChange={() => { setPick(i); setRuns([]); setNote(''); }} />
-              <span className="knob-kind">{k.kind === 'stdin' ? 'the input it reads' : k.kind === 'collection' ? `a list of ${k.at.length} numbers` : k.at.score >= 4 ? 'a number in the code' : 'another number in the code'}</span>
-              <code className="knob-code">{k.kind === 'stdin' ? 'stdin' : k.at.context}</code>
+              <span className="knob-what">
+                <span className="knob-kind">{k.kind === 'stdin' ? 'the input it reads' : k.kind === 'collection' ? `a list of ${k.at.length} numbers` : k.at.score >= 4 ? 'a number in the code' : 'another number in the code'}</span>
+                <code className="knob-code">{k.kind === 'stdin' ? 'stdin' : k.at.context}</code>
+              </span>
               <span className="knob-line">{k.kind === 'stdin' ? '' : k.kind === 'literal' ? span(k.at) : `line ${k.at.line}`}</span>
             </label>)}
           </div>
