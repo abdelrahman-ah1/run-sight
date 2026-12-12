@@ -417,12 +417,22 @@ class TraceRequest(BaseModel):
     stdin: str = Field(default="", max_length=8192)
     language: Literal["python", "cpp"] = "python"
     timeout: Optional[float] = Field(default=None, ge=0.05, le=10)   # default: 2 s Python; C++ by step limit (cpp_default_timeout)
-    max_events: int = Field(default=500, ge=1, le=10000)   # C++ at most CPP_MAX_EVENTS (checked in trace())
+    max_events: Optional[int] = Field(default=None, ge=1, le=10000)   # None: the language's default (default_events); C++ at most CPP_MAX_EVENTS (checked in trace())
     pooled: bool = False   # answer in the compact form (node-pool/2 or /3) when it is smaller; default is the plain 1.0 shape
     start_line: Optional[int] = Field(default=None, ge=1, le=100000)   # record only from the first time this line is about to run
 
 
 CPP_MAX_EVENTS = 2000
+PYTHON_DEFAULT_EVENTS = 2000    # what a request that names no limit records; docs/EVALUATION.md section 7
+CPP_DEFAULT_EVENTS = 500
+
+
+def default_events(language):
+    """The Event limit a request that names none gets. Python opens at 2,000 steps: 500 stopped the linked-list
+    benchmark (1,509 steps) and most real programs in their first second, and 2,000 still records in about 0.4 s with a
+    2.56 MB worst case. C++ stays at 500, because a step costs about 1 ms under gdb, so 2,000 would add about 2 s of
+    recording and a 10 s time limit to every run."""
+    return CPP_DEFAULT_EVENTS if language == "cpp" else PYTHON_DEFAULT_EVENTS
 
 
 def python_default_timeout(max_events):
@@ -749,19 +759,20 @@ async def trace(req: TraceRequest, request: Request):
     status inside the trace: a run that failed is still a recording the UI can replay.
     HTTP errors are reserved for requests that never reached the tracer.
     """
-    if req.language == "cpp" and req.max_events > CPP_MAX_EVENTS:
+    max_events = req.max_events if req.max_events is not None else default_events(req.language)
+    if req.language == "cpp" and max_events > CPP_MAX_EVENTS:
         return fail(422, "invalid_request", f"max_events: C++ records at most {CPP_MAX_EVENTS} steps (about 1 ms each under gdb)")
-    timeout = req.timeout or (cpp_default_timeout if req.language == "cpp" else python_default_timeout)(req.max_events)
+    timeout = req.timeout or (cpp_default_timeout if req.language == "cpp" else python_default_timeout)(max_events)
 
     async def run():
         started = time.perf_counter()
         try:
             if req.language == "cpp":
                 result = await run_cancellable(request, lambda cancel: capture_cpp(
-                    req.source, req.stdin, timeout, req.max_events, start_line=req.start_line, cancel=cancel))
+                    req.source, req.stdin, timeout, max_events, start_line=req.start_line, cancel=cancel))
             else:
                 result = await run_cancellable(request, lambda cancel: capture(
-                    req.source, req.stdin, timeout, req.max_events, as_json=True, pooled=req.pooled, start_line=req.start_line, cancel=cancel))
+                    req.source, req.stdin, timeout, max_events, as_json=True, pooled=req.pooled, start_line=req.start_line, cancel=cancel))
         except sandbox.SandboxUnavailable:
             return fail(503, "sandbox_unavailable", "Runs are switched off: the sandbox they need is not working on this server.")
         except ValueError as exc:  # size limits checked in bytes by the launchers
@@ -783,7 +794,7 @@ async def trace(req: TraceRequest, request: Request):
         encoded = time.perf_counter()
         return status, body, f"capture;dur={(captured - started) * 1000:.1f}, encode;dur={(encoded - captured) * 1000:.1f}"
 
-    return await answer(request, cache_key("trace", req.language, req.source, req.stdin, timeout, req.max_events, req.pooled,
+    return await answer(request, cache_key("trace", req.language, req.source, req.stdin, timeout, max_events, req.pooled,
                                            req.start_line), run, "trace", req.language)
 
 
