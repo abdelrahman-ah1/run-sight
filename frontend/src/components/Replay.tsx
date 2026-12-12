@@ -165,7 +165,7 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
         </section>
       </div>
       <div className={`col-right ${detailsOpen ? '' : 'closed'}`}>
-        {event && <Structures nullWord={nullWord} source={trace.source} onHoverNames={setHoverNames} scene={scenes.get(p.index)} event={event}
+        {event && <Structures nullWord={nullWord} source={trace.source} cpp={/g\+\+|gdb/.test(trace.runtime.implementation)} onHoverNames={setHoverNames} scene={scenes.get(p.index)} event={event}
           settled={settledAt(trace.events, p.index)}
           prev={trace.events[p.index - 1]} prevScene={scenes.get(p.index - 1)}/>}
         <section className="panel tabs-panel" aria-label="Details">
