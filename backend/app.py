@@ -297,7 +297,8 @@ def content_security_policy():
     page (frontend/index.html and backend/pages/*.html): each is allowed by the hash of that exact script text, so change a
     snippet and its hash here must change with it. The hosts below are the ones those loaders fetch: Clarity's, and Google
     Tag Manager with the Google Analytics tag configured inside the container (googletagmanager.com for the container,
-    google-analytics.com and analytics.google.com for the hits, doubleclick for its advertising identifiers). Cloudflare's
+    google-analytics.com and analytics.google.com for the hits, plus the two /g/collect paths on analytics.google.com
+    and www.google.com that GA4 posts to, and doubleclick for its advertising identifiers). Cloudflare's
     edge adds its Web Analytics beacon to the page (static.cloudflareinsights.com); it reports to this site's own
     /cdn-cgi/rum, so it needs no connect-src host of its own.
     No other site may frame the page. Styles may be inline (React and the editor set them)."""
@@ -312,7 +313,11 @@ def content_security_policy():
         "https://*.google-analytics.com https://*.g.doubleclick.net",
         "font-src 'self' data:",
         "connect-src 'self' https://*.clarity.ms https://www.googletagmanager.com https://*.google-analytics.com "
-        "https://*.analytics.google.com https://*.g.doubleclick.net",
+        "https://*.analytics.google.com https://*.g.doubleclick.net "
+        # GA4 sends its hits to these two paths, which the wildcard hosts above do not cover: *.analytics.google.com
+        # is a subdomain match and does not include analytics.google.com itself, and www.google.com is not a Google
+        # Analytics host at all. Measured from the CI run of the public-page CSP test, which refused both.
+        "https://analytics.google.com/g/collect https://www.google.com/g/collect",
         f"frame-src {turnstile or chr(39) + 'none' + chr(39)}",
         "worker-src 'self' blob:",
         "object-src 'none'",
