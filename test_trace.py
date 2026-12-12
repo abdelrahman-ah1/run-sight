@@ -145,8 +145,11 @@ class EdgeCases(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         # Only the first 40 reachable children are captured, with explicit truncation.
         self.assertIn("items", result["events"][-1]["truncated"])
-        result = capture("a = []\nfor i in range(310):\n    a[:] = [[]]\n", max_events=2000)
+        # The cumulative object cap is 1,000 (a stopgap until the live-heap budget lands), so this needs more than 1,000
+        # distinct objects; 1,010 iterations is about 3,000 events, which is why the event limit is raised past that.
+        result = capture("a = []\nfor i in range(1010):\n    a[:] = [[]]\n", max_events=6000)
         self.assertEqual(result["status"], "trace_limit")
+        self.assertEqual(result["limit_hit"], {"kind": "objects", "limit": 1000})
 
     def test_deque_is_captured_front_to_back(self):
         result = capture("import collections\nd = collections.deque([1, 2, 3])\nd.appendleft(0)\nd.pop()\n")
