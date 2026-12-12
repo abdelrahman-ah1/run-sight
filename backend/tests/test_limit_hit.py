@@ -16,8 +16,25 @@ class LimitHit(unittest.TestCase):
         self.assertEqual(self.hit("for i in range(100):\n    a = i\n", max_events=10), ("trace_limit", {"kind": "events", "limit": 10}))
 
     def test_objects(self):
-        status, hit = self.hit("for i in range(400):\n    xs = [[i]]\n", max_events=2000)
-        self.assertEqual((status, hit), ("trace_limit", {"kind": "objects", "limit": 300}))
+        # The cumulative cap is 1,000 as a stopgap until the live-heap budget lands (worker.py, Encoder). Pinned here so
+        # changing it again is a deliberate edit to this test rather than a surprise in the UI.
+        status, hit = self.hit("for i in range(1500):\n    xs = [[i]]\n", max_events=6000)
+        self.assertEqual((status, hit), ("trace_limit", {"kind": "objects", "limit": 1000}))
+
+    def test_a_full_plain_recording_reports_the_size_limit(self):
+        # A visible heap of a few hundred objects fills 16 MiB of recording in about 1,400 events. This used to come back
+        # as worker_error with no limit named: the write RLIMIT_FSIZE refused was the final record's, so the run lost the
+        # one thing that says why it stopped. The steps kept must still be a usable beginning of the run.
+        src = ("rows = []\nfor i in range(900):\n    rows.append({'i': i, 'name': 'row-%d' % i})\n"
+               "for i in range(20):\n    rows[i]['seen'] = True\nprint(len(rows))\n")
+        for kw in ({}, {"as_json": True}):
+            r = capture(src, max_events=6000, timeout=10, **kw)
+            if isinstance(r, str):
+                import json
+                r = json.loads(r)
+            self.assertEqual((r["status"], r["limit_hit"]["kind"]), ("trace_limit", "recording_size"))
+            self.assertNotIn("error", r)
+            self.assertGreater(len(r["events"]), 100)
 
     def test_stack_depth(self):
         status, hit = self.hit("def f(n):\n    return f(n + 1)\nf(0)\n", max_events=2000)
