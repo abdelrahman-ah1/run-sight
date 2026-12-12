@@ -70,7 +70,9 @@ class PublicOps(unittest.TestCase):
         for part in ("default-src 'self'", "script-src 'self'", "connect-src 'self'", "frame-src 'none'",
                      "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"):
             self.assertIn(part, csp)
-        self.assertNotIn("cloudflare", csp)                        # no Turnstile on this server, so no outside scripts
+        # No Turnstile on this server, so its host is absent. Other outside hosts are allowed by design: Clarity,
+        # Tag Manager and Cloudflare's own Web Analytics beacon.
+        self.assertNotIn("challenges.cloudflare.com", csp)
         self.assertEqual(headers["strict-transport-security"], "max-age=15552000")
         self.assertEqual(headers["cross-origin-opener-policy"], "same-origin")
         self.assertIn("; Secure", s.get("/api/health")[1]["set-cookie"])
