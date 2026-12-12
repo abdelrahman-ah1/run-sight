@@ -297,13 +297,16 @@ def content_security_policy():
     page (frontend/index.html and backend/pages/*.html): each is allowed by the hash of that exact script text, so change a
     snippet and its hash here must change with it. The hosts below are the ones those loaders fetch: Clarity's, and Google
     Tag Manager with the Google Analytics tag configured inside the container (googletagmanager.com for the container,
-    google-analytics.com and analytics.google.com for the hits, doubleclick for its advertising identifiers).
+    google-analytics.com and analytics.google.com for the hits, doubleclick for its advertising identifiers). Cloudflare's
+    edge adds its Web Analytics beacon to the page (static.cloudflareinsights.com); it reports to this site's own
+    /cdn-cgi/rum, so it needs no connect-src host of its own.
     No other site may frame the page. Styles may be inline (React and the editor set them)."""
     turnstile = "https://challenges.cloudflare.com" if TURNSTILE else ""
     return "; ".join([
         "default-src 'self'",
         f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' "
-        f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' https://*.clarity.ms https://www.googletagmanager.com {turnstile}".strip(),
+        f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' https://*.clarity.ms https://www.googletagmanager.com "
+        f"https://static.cloudflareinsights.com {turnstile}".strip(),
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com https://www.googletagmanager.com "
         "https://*.google-analytics.com https://*.g.doubleclick.net",
