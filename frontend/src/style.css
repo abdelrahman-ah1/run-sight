@@ -519,6 +519,32 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 .growth-controls button { min-height:34px; padding:4px 12px; }
 .growth-metric { display:inline-flex; gap:4px; }
 .growth-warn,.growth-msg,.growth-detail { font-size:12px; color:var(--muted); margin:6px 0; }
+/* "Input size": one row per candidate, so a dozen of them read as a list instead of running together into one sentence.
+   The kind and the code snippet stack in the middle column, the line number stays on the right, and the chosen row is
+   marked, since the radio dot alone is easy to lose in a list this long. */
+.growth-knobs-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 10px; margin:10px 0 4px; font-size:12px; color:var(--muted); }
+.growth-knobs-head > span:first-child { font:500 11px var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--signal-ink); }
+.growth-knob-list { display:grid; gap:2px; margin:0 0 6px; }
+.growth-knob-list.expanded { max-height:264px; overflow:auto; }
+.growth-knob { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:start; gap:1px 10px;
+  padding:6px 8px; border:1px solid transparent; border-radius:9px; cursor:pointer; }
+.growth-knob:hover { background:color-mix(in srgb, var(--ink) 4%, transparent); }
+.growth-knob.picked { border-color:var(--line); background:var(--raised); }
+.growth-knob input { margin:3px 0 0; }
+.knob-what { display:flex; flex-direction:column; gap:1px; min-width:0; }
+.knob-kind { font:500 10px var(--mono); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.growth-knob.picked .knob-kind { color:var(--ink); }
+.knob-code { font:12px/1.4 var(--mono); color:var(--ink); overflow-wrap:anywhere; }
+.knob-line { font:11px/1.6 var(--mono); color:var(--muted); white-space:nowrap; }
+.growth-knob.picked .knob-line { color:var(--ink); }
+.growth-knobs-hint { font-size:12px; color:var(--muted); margin:0 0 6px; }
+.growth-knobs-more { min-height:30px; padding:2px 10px; font-size:12px; }
+@media (max-width:640px) {
+  .growth-knob { grid-template-columns:auto minmax(0,1fr); }
+  .knob-line { grid-column:2; }
+  .growth-knobs-head { justify-content:flex-start; }
+  .growth-knob-list.expanded { max-height:60vh; }
+}
 .complexity { margin:16px 0 6px; }
 .complexity h3 { margin-bottom:4px; }
 .complexity-class { font:600 26px/1.15 var(--display); letter-spacing:-.02em; margin:2px 0 4px; }
