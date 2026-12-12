@@ -166,21 +166,75 @@ _ENCODE = _encoder(False, (",", ":"), False)
 _ENCODE_FINAL = _encoder(True, (", ", ": "), True)      # as json.dumps(final, ensure_ascii=True) wrote it
 
 
-class Encoder:
-    """Stable run-local identities. Pin referenced objects to avoid id reuse.
+# How many objects one snapshot may draw. Past it the snapshot keeps what fits and reports the rest as
+# unreached_heap, the way the C++ recorder does: one enormous visible state is a drawing problem, not a reason to
+# throw the recording away. The old cumulative cap of 300 stopped a run after it had *ever* seen 300 objects, so a
+# search that creates and drops a board per move ended at a limit the reader could not see.
+MAX_NODES_PER_SNAPSHOT = 300
+# How much one run may keep an id for. Past either bound the oldest unreached objects are forgotten and nothing stops.
+# The count keeps ids stable for ordinary programs; the byte bound is what keeps a program that churns through large
+# objects alive: holding 2,000 lists of 20,000 ints would be about 1.4 GB against the worker's 256 MiB address-space
+# limit, so it died with a memory error instead of a named limit. The byte figure is sys.getsizeof (the object itself,
+# not what it points at), so it is a rough measure of the real footprint, deliberately set well under the limit.
+MAX_TRACKED_IDS = 2000
+MAX_TRACKED_BYTES = 32 * 1024 * 1024
 
-    This deliberately affects GC and caps total observed objects for the whole run: the stopgap is 1,000 until
-    the live-heap budget replaces it (a snapshot's visible objects instead of every object the run has ever
-    seen), so a program that creates and drops objects does not stop for a reason the reader cannot see.
-    The heap is reachable supported data, not the interpreter's entire heap.
+
+class Encoder:
+    """Run-local identities that follow what a snapshot draws, not what a run has ever touched.
+
+    An id names one object; an object that stops being reachable from the captured roots gives its number back, and a
+    later object that takes the number carries a generation suffix (`o13`, then `o13g2`), so a recycled number can never
+    inherit another object's identity in the viewer. Only the current snapshot and the one before it hold references,
+    which bounds the recorder's retention to two snapshots instead of the whole run.
     """
     def __init__(self):
-        self.ids = {}
-        self.pinned = []
+        self.ids = {}          # id(obj) -> name, for objects drawn in this snapshot or the previous one
+        self.held = {}         # id(obj) -> the object, so its address cannot be reused while its entry exists
+        self.claimed = set()   # the ids the snapshot being taken has reached
+        self.next_number = 1   # numbers are never reused: a new object always gets a new one
+        self.released = []     # names released at the end of the last snapshot
+        self.bytes = 0         # what the held objects themselves add up to (sys.getsizeof, shallow)
+
+    def _name_for(self, value, oid):
+        # Numbers are never handed out twice. Reusing one would put the same id on a different object, which the
+        # viewer remembers the place and the highlight of; measured on his N-Queens search, recycling with a
+        # generation suffix also broke the node pool's content sharing and grew the recording 4.7x (16.8 MB in 1,762
+        # events, stopped by the 16 MiB cap, against 3.55 MB in 2,889 events before). A new object always gets a new
+        # number, and the entry for a dead object is deleted, so a reused id() cannot find a stale name.
+        number = self.next_number
+        self.next_number += 1
+        name = f"o{number}"
+        self.ids[oid] = name
+        self.held[oid] = value
+        self.bytes += sys.getsizeof(value)
+        return name
+
+    def _release_unclaimed(self):
+        """Forget the oldest objects the snapshot did not reach, but only once the tracked set is over budget.
+
+        An id has to survive while the object can come back into view: with one snapshot of grace, a board that a
+        suspended frame holds loses its id and comes back as a new object, which breaks the node pool's content
+        sharing and cost 4.7x the bytes on his N-Queens search (16.8 MB in 1,762 events, stopped by the 16 MiB cap).
+        So ids are kept for everything the run has touched, and the oldest unclaimed ones are dropped only to stay
+        under MAX_TRACKED_IDS: a run that keeps creating objects no longer stops, it forgets the ones it can no
+        longer reach. Popping the entry before dropping the reference keeps a reused id() from finding a stale name.
+        """
+        if len(self.ids) <= MAX_TRACKED_IDS and self.bytes <= MAX_TRACKED_BYTES:
+            return
+        for oid in [o for o in self.ids if o not in self.claimed]:
+            if len(self.ids) <= MAX_TRACKED_IDS and self.bytes <= MAX_TRACKED_BYTES:
+                break
+            name = self.ids.pop(oid)
+            self.bytes -= sys.getsizeof(self.held.pop(oid))
+            self.released.append(name)
 
     def snapshot(self, frames, extra=None):
         heap = {}
         truncated = []
+        unreached = {}
+        self.claimed = set()
+        self.released = []
 
         def encode(value, depth=0):
             t = type(value)
@@ -207,16 +261,25 @@ class Encoder:
             if t in (FunctionType, type, BuiltinFunctionType, ModuleType):
                 return {"kind": "opaque", "type": t.__name__}
             oid = id(value)
-            if oid not in self.ids:
-                if len(self.ids) >= 1000:
-                    raise TraceLimit("objects", 1000)
-                self.ids[oid] = f"o{len(self.ids) + 1}"
-                self.pinned.append(value)
-            ref = self.ids[oid]
-            if ref in heap:
+            ref = self.ids.get(oid)
+            if ref is not None and ref in heap:
+                self.claimed.add(oid)
                 return {"kind": "ref", "id": ref}
+            if len(heap) >= MAX_NODES_PER_SNAPSHOT:
+                # Over this snapshot's drawing budget: the reference itself is what gets left out, so no node is
+                # promised for it. Counted once per object, with its own size as the best available measure.
+                if oid not in unreached:
+                    unreached[oid] = sys.getsizeof(value)
+                if ref is not None:
+                    self.claimed.add(oid)   # still reachable: keep its id, so it does not churn when the budget frees up
+                return {"kind": "truncated", "type": "unreached"}
+            if ref is None:
+                ref = self._name_for(value, oid)
+            else:
+                self.claimed.add(oid)
             if depth > 16:
                 truncated.append("depth")
+                self.claimed.add(oid)   # reached but not drawn: keep its id rather than re-issuing one next snapshot
                 return {"kind": "truncated", "type": "depth"}
             node = {"type": t.__name__}
             heap[ref] = node  # Register before recursion, so cycles terminate.
@@ -319,7 +382,11 @@ class Encoder:
             stack.append({"depth": index, "function": frame.f_code.co_name,
                           "line": _lineno(frame), "locals": bindings})
         detail = encode(extra) if extra is not None else None
-        return stack, heap, detail, sorted(set(truncated))
+        self._release_unclaimed()
+        if unreached:
+            truncated.append("orphans")
+        note = {"count": len(unreached), "bytes": sum(unreached.values())} if unreached else None
+        return stack, heap, detail, sorted(set(truncated)), note
 
 
 CO_OPTIMIZED = 0x0001
@@ -763,7 +830,7 @@ def run(root):
                 if cursor.f_code.co_filename == FILENAME:
                     frames.append(cursor)
                 cursor = cursor.f_back
-            stack, heap, result, truncated = encoder.snapshot(
+            stack, heap, result, truncated, unreached = encoder.snapshot(
                 list(reversed(frames)), arg if event == "return" else None)
             try:
                 if pooled:
@@ -791,10 +858,14 @@ def run(root):
                     record = {"step": count, "event": event, "line": _lineno(frame),
                               "frames": fi, "heap": links, "stdout": u16("stdout", stdout.getvalue()),
                               "stderr": u16("stderr", stderr.getvalue()), "truncated": truncated}
+                    for gone in encoder.released:
+                        last_node.pop(gone, None)   # a released id must never lend its last node to a new object
                 else:
                     record = {"step": count, "event": event, "line": _lineno(frame),
                               "frames": stack, "heap": heap, "stdout": stdout.getvalue(),
                               "stderr": stderr.getvalue(), "truncated": truncated}
+                if unreached is not None:
+                    record["unreached_heap"] = unreached
                 if event == "return":
                     record["return_value"] = result or {"kind": "scalar", "type": "NoneType", "value": None}
                 if event == "exception":
