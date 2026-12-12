@@ -41,12 +41,14 @@ function Pointer({ name, value, x, y, drawn, nullWord, strip }: { name: string; 
       : drawn ? <circle className="node-dot" cx={x} cy={y} r="4"/> : <text className="node-null" x={x} y={y + 4} textAnchor="middle" data-testid="ptr-missing">?</text>}</g>;
 }
 
+// Both recorders draw at most this many heap nodes in one snapshot (worker.py MAX_NODES_PER_SNAPSHOT, the C++ budget).
+const MAX_DRAWN_NODES = 300;
 const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no captured local, global, file-level static or top-level function-static leads to this block, directly or through other blocks. It is still allocated, so this is not a leak report. Statics in nested blocks or lambdas, thread-locals, registers and unmanaged buffers are not captured.';
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', onHoverNames }: {
-  scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; onHoverNames?: (names: string[]) => void
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames }: {
+  scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; cpp?: boolean; onHoverNames?: (names: string[]) => void
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -435,10 +437,13 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
       </svg></div>}
     {(scene.lanes.length > 0 || scene.cards.length > 0) && scene.nulls.length > 0 && <p className="hint">{nullWord}: {scene.nulls.join(', ')}</p>}
     {Object.values(event.heap).some((n) => n.orphan && !n.freed) && <p className="hint" data-testid="orphan-legend">Dashed outline, "unreferenced": {ORPHAN_HINT}</p>}
-    {event.unreached_heap && <p className="warning" data-testid="unreached-heap">{event.unreached_heap.count} live heap block{event.unreached_heap.count === 1
-      ? '' : 's'} ({event.unreached_heap.bytes.toLocaleString()} bytes) not shown:
-      no captured variable or object points to {event.unreached_heap.count === 1 ? 'it' : 'them'} here. They can sit behind freed memory, belong to library objects
-      such as strings, or be leaked. The diagram is not the whole heap.</p>}
+    {event.unreached_heap && <p className="warning" data-testid="unreached-heap">{cpp
+      ? <>{event.unreached_heap.count} live heap block{event.unreached_heap.count === 1 ? '' : 's'} ({event.unreached_heap.bytes.toLocaleString()} bytes) not shown:
+        no captured variable or object points to {event.unreached_heap.count === 1 ? 'it' : 'them'} here. They can sit behind freed memory, belong to library
+        objects such as strings, or be leaked. The diagram is not the whole heap.</>
+      : <>{event.unreached_heap.count} more heap object{event.unreached_heap.count === 1 ? '' : 's'} ({event.unreached_heap.bytes.toLocaleString()} bytes) than
+        this snapshot draws: one snapshot draws at most {MAX_DRAWN_NODES} objects, so the rest are left out here. The run continues, and the Heap panel
+        lists everything that was drawn.</>}</p>}
     {scene.undrawn.length > 0 && (scene.undrawn.length > 6
       ? <p className="hint" data-testid="undrawn-summary" title={scene.undrawn.map((u) => `${u.id} ${u.type}`).join(', ')}>
         Not drawn on this canvas ({scene.undrawn.length}): {Object.entries(scene.undrawn.reduce<Record<string, number>>((acc, u) => ({ ...acc, [u.type]: (acc[u.type] ?? 0) + 1 }), {}))
