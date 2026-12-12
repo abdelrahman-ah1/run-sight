@@ -1,6 +1,13 @@
 <!doctype html>
 <html lang="en">
 <head>
+<script>
+(function(w,d,s,l,i){
+  w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});
+  var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';
+  j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-P8HGS6V3');
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy · RunSight</title>
@@ -66,6 +73,8 @@ is not used to follow you, and it expires after a year at most (after a week whe
 session storage. They identify the browser to Clarity so that one visit is recorded as one session: <code>_clck</code> lasts a
 year and <code>_clsk</code> a day. Clarity's scripts also set cookies on Microsoft's own domains (<code>clarity.ms</code> and
 <code>bing.com</code>), which this site cannot read.</p>
+<p>Google Analytics sets <code>_ga</code> and <code>_ga_XQWE0R0039</code>: a random identifier for the browser, kept for up to
+two years, so that the page views counted on this site are counted as one visitor rather than a new one on every page.</p>
 <p>Your browser also keeps your current draft, the theme and the detail setting in its own storage, so that a page refresh does not
 lose them. They never leave your browser.</p>
 
@@ -83,13 +92,21 @@ you used it, together with the browser, the device and the approximate location 
 from Clarity, so a recording does not show the program you ran, the values drawn from it or what it printed. The rest of the
 page, such as clicks, scrolling and the layout around them, can appear in a replay.</p>
 <p>Clarity sets its own identifiers in your browser, listed with the cookies above, and the data goes to Microsoft, which
-processes it under <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>. It is the only
-analytics on the site.</p>
+processes it under <a href="https://privacy.microsoft.com/privacystatement">Microsoft's privacy statement</a>.</p>
+
+<h2>Analytics: Google Tag Manager</h2>
+<p>Every page also loads Google Tag Manager, a container from Google. The container itself collects nothing: it loads the tags
+configured inside it. On this site those are Google Analytics tags, which record page views: the page you opened, when, the
+browser and the device, the site you came from, an approximate location taken from your network address, and a random identifier
+kept in a cookie. Those tags send the data to Google, which processes it under
+<a href="https://policies.google.com/privacy">Google's privacy policy</a>.</p>
+<p>Because the container decides which tags run, a tag added inside it later is covered by this section: what is recorded can
+change there without a change to this page.</p>
 
 <h2>What the site does not do</h2>
-<p>No accounts, no advertising, and no analytics other than Clarity. Your program, its input and its output are not sent to
-Clarity by this server: what Clarity records is what the page shows in your browser. The server does not sell anything you send
-it.</p>
+<p>No accounts and no advertising. The analytics are Microsoft Clarity and Google Analytics through Tag Manager, both described
+above. Your program, its input and its output are not sent to either by this server: what they record is what the page shows in
+your browser. The server does not sell anything you send it.</p>
 
 <h2>Please keep secrets out of your programs</h2>
 <p>Treat a program you run here like something you would show a classmate: no passwords, keys or personal details about other people.</p>
