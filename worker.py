@@ -169,7 +169,9 @@ _ENCODE_FINAL = _encoder(True, (", ", ": "), True)      # as json.dumps(final, e
 class Encoder:
     """Stable run-local identities. Pin referenced objects to avoid id reuse.
 
-    This deliberately affects GC and caps total observed objects at 300.
+    This deliberately affects GC and caps total observed objects for the whole run: the stopgap is 1,000 until
+    the live-heap budget replaces it (a snapshot's visible objects instead of every object the run has ever
+    seen), so a program that creates and drops objects does not stop for a reason the reader cannot see.
     The heap is reachable supported data, not the interpreter's entire heap.
     """
     def __init__(self):
@@ -206,8 +208,8 @@ class Encoder:
                 return {"kind": "opaque", "type": t.__name__}
             oid = id(value)
             if oid not in self.ids:
-                if len(self.ids) >= 300:
-                    raise TraceLimit("objects", 300)
+                if len(self.ids) >= 1000:
+                    raise TraceLimit("objects", 1000)
                 self.ids[oid] = f"o{len(self.ids) + 1}"
                 self.pinned.append(value)
             ref = self.ids[oid]
@@ -687,7 +689,9 @@ def run(root):
         # CPU backstop: a bit above the wall-clock limit, so the parent's timeout decides first.
         cpu = max(3, int(req.get("cpu_seconds", 3)))
         resource.setrlimit(resource.RLIMIT_AS, (256 * 1024**2, 256 * 1024**2))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024**2, 16 * 1024**2))
+        # Twice the recording limit below: the file limit is the last-resort backstop, and the counted writes end
+        # the run cleanly before it, so the final record can still be written.
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2 * RECORDING_LIMIT, 2 * RECORDING_LIMIT))
         resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
         resource_limits = True
     except (ImportError, ValueError, OSError):
@@ -710,7 +714,7 @@ def run(root):
     side = {}
     if pooled:
         for name in ("nodes", "frames", "stdout", "stderr"):
-            side[name] = open(os.path.join(root, name + ".txt"), "w", encoding="utf-8", errors="surrogatepass", newline="", buffering=1)
+            side[name] = CountedFile(open(os.path.join(root, name + ".txt"), "w", encoding="utf-8", errors="surrogatepass", newline="", buffering=1))
 
     access_stream = [None]
     # Record only from a chosen line: until that line is about to run for the first time, events are skipped (no
@@ -725,7 +729,7 @@ def run(root):
         if not found or step < 0:
             return
         if access_stream[0] is None:
-            access_stream[0] = open(os.path.join(root, "accesses.jsonl"), "w", encoding="utf-8", buffering=1)
+            access_stream[0] = CountedFile(open(os.path.join(root, "accesses.jsonl"), "w", encoding="utf-8", buffering=1))
         access_stream[0].write(_ENCODE({"step": step, "accesses": found}) + "\n")
 
     def u16(key, text):
@@ -738,7 +742,7 @@ def run(root):
         out_len[key] = (text, n)
         return n
 
-    with open(os.path.join(root, "events.jsonl"), "w", encoding="utf-8", buffering=1) as stream:
+    with CountedFile(open(os.path.join(root, "events.jsonl"), "w", encoding="utf-8", buffering=1)) as stream:
         def trace(frame, event, arg):
             nonlocal count, used_delta
             if frame.f_code.co_filename != FILENAME:
@@ -882,6 +886,38 @@ def run(root):
         final["diagnostics"] = diagnostics
     with open(os.path.join(root, "final.json"), "w", encoding="utf-8") as f:
         f.write(_ENCODE_FINAL(final))
+
+
+RECORDING_LIMIT = 16 * 1024 * 1024      # bytes of recording one file may hold before the run ends as a size limit
+
+
+class CountedFile:
+    """A file the recording is written to, counting its own bytes and ending the run as a size limit before the file
+    limit is reached.
+
+    RLIMIT_FSIZE alone cannot report a size limit: once it refuses a write, every later write fails too, so the final
+    record could not be written and the run came back as worker_error with no limit named. Counting the bytes stops the
+    run one write early, with the steps recorded so far kept and the reason named. The file limit stays as a backstop for
+    a write this does not see.
+    """
+    def __init__(self, handle, limit=RECORDING_LIMIT):
+        self._handle, self._limit, self.written = handle, limit, 0
+
+    def write(self, text):
+        size = len(text) if text.isascii() else len(text.encode("utf-8", "surrogatepass"))
+        if self.written + size > self._limit:
+            raise TraceLimit("recording_size", self._limit)
+        self.written += size
+        return self._handle.write(text)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return self._handle.__exit__(*exc)
+
+    def __getattr__(self, name):
+        return getattr(self._handle, name)
 
 
 MAX_MESSAGE = 300
