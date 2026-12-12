@@ -946,7 +946,14 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 .rs-version a:hover { text-decoration-thickness:2px; }
 .rs-version a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
 @media (max-width:640px) { .rs-intro { padding:24px 14px 32px; } .rs-intro-inner { padding:22px 18px 26px; border-radius:14px; } }
+/* This section is served in the HTML, above the app, but the app draws first: while #root is still empty the intro sits
+   in the first viewport and is then pushed below the whole app as soon as the app renders, which PageSpeed measured as
+   CLS 0.57 (the intro leaving the screen). Reserving the first screen for the app leaves the intro where it ends up, so
+   nothing moves. The noscript rule below keeps it at the top of the page for a browser without JavaScript, which has no
+   app to wait for. */
+#root:empty { min-height: 100vh; min-height: 100svh; }
 </style>
+<noscript><style>html body #root:empty { min-height: 0; }</style></noscript>
 </section>
 """
 
