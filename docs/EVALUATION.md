@@ -82,7 +82,7 @@ so the run still replays (`TRACE_FORMAT.md` lists the kinds).
 | Language | Limit reached | Status | limit_hit | Steps kept |
 |---|---|---|---|---|
 | Python | events | trace_limit | {"kind": "events", "limit": 10} | 10 |
-| Python | objects | trace_limit | {"kind": "objects", "limit": 300} | 303 |
+| Python | one snapshot's heap (about 1,600 nodes at once) | ok | null | 6,572 |
 | Python | stack depth | trace_limit | {"kind": "stack_depth", "limit": 32} | 65 |
 | Python | output | output_limit | {"kind": "output_chars", "limit": 100} | 7 |
 | Python | time | timeout | {"kind": "wall_time", "limit": 0.4} | 2 |
@@ -93,7 +93,10 @@ so the run still replays (`TRACE_FORMAT.md` lists the kinds).
 | C++ | one line forever | timeout | {"kind": "step_time", "limit": 1.5} | 2 |
 | C++ | time | timeout | {"kind": "wall_time", "limit": 1.0} | 1825 |
 
-The programs are the ones in `evaluate.py` (the Python ones are also in `backend/tests/test_limit_hit.py`). Memory is
+The snapshot-heap row replaced the old cumulative object cap: a snapshot draws at most 300 heap nodes and reports the
+rest as `unreached_heap` (62 objects, 13,424 bytes, in this run) instead of ending the run, so a program with a large
+visible state still records and still says what it left out. The programs are the ones in `evaluate.py` (the Python ones
+are also in `backend/tests/test_limit_hit.py`). Memory is
 reported as an error with the `memory` limit because the 256 MiB allowance is shared by the program and the recorder,
 so the recording cannot say which of them needed it. The number of steps kept before a time limit depends on the
 machine.
@@ -113,6 +116,12 @@ machine.
 | C++ loop (compile, trace, memory check) | 100 | ok | 205 | 231 | 809 | 56 | 2.2 |
 | C++ loop (compile, trace, memory check) | 400 | ok | 805 | 588 | 644 | 222 | 7.1 |
 
+Re-measured on the live-heap branch, like for like: origin/main and the branch, same machine (Python 3.10), same
+harness, median of 5 runs each. Every byte figure is identical: N-Queens 8,279,171 bytes in 6,569 steps, linked list
+892,342 bytes in 1,509 steps, loop 504,446 bytes in 1,985 steps. Recording time moved from 1,082 to 1,089 ms for
+N-Queens (0.6%) and from 149 to 155 ms for the linked list (4%), so the encoder costs a few percent of recording time
+on the smaller shape and nothing in bytes. These figures are not comparable with the rows above, which come from another
+machine; the C++ rows were not re-measured here because this machine has no gdb.
 Python times are the median of 3 runs and include starting the worker process. C++ times are one run of the whole
 pipeline; its µs per event divides the gdb part alone (which includes starting gdb) by the events. With the build
 cache off, so that every run compiles, the median of 5 C++ runs was 168, 236 and 520 ms for n = 20, 100 and 400 (the
