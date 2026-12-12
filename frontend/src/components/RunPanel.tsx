@@ -101,9 +101,9 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
   const hosted = isHosted(), paused = backend.state === 'online' && backend.paused.includes(language);
 
   return <section className={`panel run-panel${collapsed ? ' collapsed' : ''}`} aria-label="Run your code" data-clarity-mask="true">
-    <div className="run-head"><h2>Write code <small>{LANGUAGE_NAMES[language]} Â· {hosted ? 'runs on the server, in a sandbox' : 'runs on this computer'}</small></h2>
+    <div className="run-head"><h2>Write code <small>{LANGUAGE_NAMES[language]} · {hosted ? 'runs on the server, in a sandbox' : 'runs on this computer'}</small></h2>
     <span className={`backend-badge ${backend.state}`} role="status" data-testid="backend-state">{backend.state === 'online'
-      ? `${hosted ? 'Server' : 'Backend'} online${backend.python ? ` Â· Python ${backend.python}` : ''}`
+      ? `${hosted ? 'Server' : 'Backend'} online${backend.python ? ` · Python ${backend.python}` : ''}`
       : backend.state === 'checking' ? `Checking ${hosted ? 'server' : 'backend'}...` : `${hosted ? 'Server' : 'Backend'} offline`}</span></div>
     <div className="run-bar">
       <label className="example-label">Language<select aria-label="Language" value={language} onChange={(e) => { onLanguage(e.target.value as Language); setMessage(''); }}>
@@ -123,7 +123,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
     </div>
     {!collapsed && <CodeEditor value={source} onChange={onSource} onRun={() => void run()} label={`${LANGUAGE_NAMES[language]} source code`}
       markLine={/^\d+$/.test(startLine.trim()) ? Number(startLine) : null}/>}
-    {!collapsed && <details className="stdin"><summary>Program input (stdin){stdin ? ' Â· set' : ''}</summary>
+    {!collapsed && <details className="stdin"><summary>Program input (stdin){stdin ? ' · set' : ''}</summary>
       <textarea aria-label="Program input" value={stdin} maxLength={8192} rows={2} onChange={(e) => onStdin(e.target.value)} spellCheck={false}/></details>}
     <div className="run-actions">{running ? <button type="button" onClick={cancel}>Cancel</button>
       : <button type="button" className="primary" onClick={() => void run()} disabled={tooBig || !source.trim() || cppMissing}>Run and record</button>}
@@ -151,7 +151,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
         <button type="button" onClick={() => void check()}>Check again</button></div>)}
     {hosted
       ? <p className="hint" data-testid="hosted-note">Your program runs on this site's server, in a sandbox with no network; keep secrets out of it.
-        {' '}<a href="/terms">Terms</a> Â· <a href="/privacy">Privacy</a></p>
+        {' '}<a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
       : <p className="hint">Run only programs you trust. <Info label="Why only trusted programs">They run as you, can read your files and use the network, and the backend
         is not a sandbox. Nothing is sent anywhere except to the backend on this computer.</Info></p>}
   </section>;
