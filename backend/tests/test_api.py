@@ -317,3 +317,28 @@ class CompactAnswers(unittest.TestCase):
     def test_python_records_up_to_10000_steps(self):
         r = post({"source": "t = 0\nfor i in range(6000):\n    t += i\n", "max_events": 10000, "pooled": True}).json()
         self.assertEqual((r["status"], len(r["events"]), r["limit_hit"]["kind"]), ("trace_limit", 10000, "events"))
+
+
+class EventLimitDefaults(unittest.TestCase):
+    """A request that names no Event limit gets its language's default: 2,000 for Python, 500 for C++."""
+
+    def test_python_request_without_max_events_records_up_to_2000(self):
+        r = post({"source": "t = 0\nfor i in range(50):\n    t += i\n"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["limits"]["events"], 2000)
+
+    def test_cpp_request_without_max_events_still_asks_for_500_steps(self):
+        fake = {"status": "ok", "events": [], "limits": {}}
+        with mock.patch.object(backend, "capture_cpp", return_value=fake) as capture_cpp:
+            r = post({"source": "int main() { return 0; }", "language": "cpp"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(capture_cpp.call_args[0][3], 500, "the C++ default stays 500 steps")
+        self.assertEqual(capture_cpp.call_args[0][2], 5.0, "and its 5 s default time limit")
+
+    def test_an_explicit_limit_still_wins(self):
+        r = post({"source": "t = 0\nfor i in range(50):\n    t += i\n", "max_events": 500})
+        self.assertEqual(r.json()["limits"]["events"], 500)
+
+    def test_cpp_cap_still_refuses_more_than_2000(self):
+        r = post({"source": "int main() { return 0; }", "language": "cpp", "max_events": 2001})
+        self.assertEqual(r.status_code, 422)
