@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · RunSight</title>
+<meta name="description" content="That address is not a page on RunSight. The visualizer and the topic pages are one click away.">
+<meta name="robots" content="noindex,follow">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f9">
+<meta name="theme-color" content="#0d0f12" media="(prefers-color-scheme: dark)">
+<style>
+  /* A quiet utility page, not a hero: normal text sizes, plain links, the pointer diagram as an illustration beside the
+     message rather than a headline. The only motion is the wire drawing itself and the box fading in. */
+  :root { color-scheme: light dark; --bg: #f6f7f9; --panel: #ffffff; --raised: #f0f2f5; --text: #15181d; --muted: #555e6b;
+    --line: #d5dae1; --accent: #2f5fd0; --wire: #7c8797; --null: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d0f12; --panel: #14171c; --raised: #1b2027; --text: #e8eaed;
+    --muted: #9aa3ae; --line: #2e3540; --accent: #7aa8ff; --wire: #6f7a88; --null: #ff8b84; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; background: var(--bg); color: var(--text);
+    font: 15px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px clamp(16px, 4vw, 40px);
+    border-bottom: 1px solid var(--line); }
+  .brand { display: inline-flex; align-items: center; gap: 8px; font: 600 14px/1 system-ui, sans-serif; color: var(--text);
+    text-decoration: none; }
+  .brand i { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+  header span { font-size: 12px; color: var(--muted); }
+  /* The message is balanced in the viewport instead of hugging the header, and on a wide screen the diagram carries the
+     left column so the page uses its width without turning into a hero. */
+  main { width: 100%; padding: clamp(24px, 6vh, 56px) clamp(16px, 4vw, 40px); display: grid; place-items: center; }
+  .block { width: 100%; max-width: 70rem; display: grid; grid-template-columns: minmax(0, 608fr) minmax(0, 456fr);
+    align-items: center; gap: clamp(28px, 4vw, 56px); }
+  .diagram { width: 100%; height: auto; overflow: visible; margin: 0; }
+  @media (max-width: 780px) {
+    .block { grid-template-columns: minmax(0, 1fr); gap: 22px; max-width: 30rem; }
+    .diagram { width: min(340px, 100%); }
+  }
+  .diagram .box { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+  .diagram .label { fill: var(--muted); font: 500 12px 'JetBrains Mono', ui-monospace, monospace; }
+  .diagram .value { fill: var(--text); font: 600 12px 'JetBrains Mono', ui-monospace, monospace; }
+  .diagram .draw { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-linecap: round; stroke-dasharray: 1 1;
+    stroke-dashoffset: 1; animation: draw .7s ease-out .1s forwards; }
+  .diagram .flow { fill: none; stroke: var(--wire); stroke-width: 1.5; stroke-dasharray: 6 6; opacity: 0;
+    animation: fade .5s ease-out .75s forwards, travel 1.4s linear 1.2s infinite; }
+  .diagram .head { fill: var(--wire); opacity: 0; animation: fade .4s ease-out .7s forwards; }
+  .diagram .nullbox { fill: var(--panel); stroke: var(--null); stroke-width: 1.5; stroke-dasharray: 4 3; opacity: 0;
+    animation: fade .45s ease-out .7s forwards; }
+  .diagram .nullmark { fill: var(--null); font: 700 13px 'JetBrains Mono', ui-monospace, monospace; opacity: 0;
+    animation: fade .4s ease-out .85s forwards; }
+  .diagram .nulltext { fill: var(--null); font: 500 11px 'JetBrains Mono', ui-monospace, monospace; opacity: 0;
+    animation: fade .4s ease-out .95s forwards; }
+  .copy { opacity: 0; animation: fade .5s ease-out .15s forwards; }
+  .code { margin: 0 0 4px; font: 600 13px 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .06em;
+    color: var(--text); }
+  h1 { margin: 0 0 6px; font: 600 20px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: -.01em; }
+  p { margin: 0 0 16px; color: var(--muted); max-width: 26rem; }
+  /* The ways back are the app's own secondary controls: the quiet raised button, no accent fill, no primary anywhere. */
+  .links { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px; max-width: 30rem; }
+  .links a { display: flex; width: 100%; align-items: center; justify-content: center; min-height: 44px; padding: 8px 14px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--raised); color: var(--text); font-size: 13px;
+    font-weight: 500; text-align: center; text-decoration: none; transition: border-color .12s, background-color .12s; }
+  .links a:hover { border-color: color-mix(in srgb, var(--text) 35%, var(--line)); }
+  .links a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  footer { padding: 12px clamp(16px, 4vw, 40px); border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  footer a { color: var(--accent); }
+  /* On a phone the links wrap as plain inline text again, two and two. */
+  @media (max-width: 380px) { .links { grid-template-columns: minmax(0, 1fr); } }
+  @keyframes fade { to { opacity: 1; } }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes travel { to { stroke-dashoffset: -24; } }
+  @media (prefers-reduced-motion: reduce) {
+    .diagram .draw { animation: none; stroke-dashoffset: 0; }
+    .diagram .flow, .diagram .head, .diagram .nullbox, .diagram .nullmark, .diagram .nulltext { animation: none; opacity: 1; }
+    .copy { animation: none; opacity: 1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><i></i>RunSight</a>
+  <span>404 · page not found</span>
+</header>
+<main>
+<div class="block">
+  <svg class="diagram" viewBox="0 0 400 120" role="img"
+       aria-label="A pointer from the address box travelling to nothing: null">
+    <rect class="box" x="2" y="34" width="132" height="52" rx="8"/>
+    <text class="label" x="16" y="56">path</text>
+    <text class="value" x="16" y="74">/this-page</text>
+    <path class="draw" d="M134 60 H 262" pathLength="1"/>
+    <path class="flow" d="M134 60 H 262"/>
+    <path class="head" d="M262 60 l -9 -5 v 10 z"/>
+    <rect class="nullbox" x="248" y="32" width="150" height="56" rx="8"/>
+    <text class="nullmark" x="262" y="56">null</text>
+    <text class="nulltext" x="262" y="74">nothing here</text>
+  </svg>
+  <div class="copy">
+    <p class="code">404</p>
+    <h1>This page isn't here</h1>
+    <p>The address may be mistyped, or the page may have moved. Nothing is broken: everything else on RunSight still
+    works.</p>
+    <ul class="links" aria-label="Ways back">
+      <li><a href="/">Open the visualizer</a></li>
+      <li><a href="/learn/python-visualizer">Python visualizer</a></li>
+      <li><a href="/learn/cpp-visualizer">C++ visualizer</a></li>
+      <li><a href="/learn/aliasing">Python aliasing</a></li>
+    </ul>
+  </div>
+</div>
+</main>
+<footer>
+  Followed a link from another site? That link is out of date. <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a>
+</footer>
+</body>
+</html>
