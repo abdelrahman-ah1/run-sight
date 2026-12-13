@@ -37,13 +37,27 @@ class NotFoundPage(unittest.TestCase):
         self.assertIn('href="/"', page)                                  # a way back into the app
         self.assertIn('href="/learn/cpp-visualizer"', page)
         self.assertIn('<meta name="robots" content="noindex,follow">', page)   # not a page to index
-        self.assertNotIn("<script", page)                                # it reads with no JavaScript at all
+        self.assertNotIn("<script src", page)                            # nothing loaded from anywhere: no external script
+        self.assertEqual(page.count("<script"), 1, "one line, the theme choice")
+        self.assertIn("codeviz.theme.v1", page)                          # dark only when the reader chose it in the app
+        self.assertNotIn("prefers-color-scheme: dark", page)              # light is the default, not the system's answer
 
     def test_a_missing_asset_or_api_path_stays_a_plain_404(self):
         for path in ("/assets/gone.js", "/brand/gone.svg", "/api/no-such-endpoint"):
             response = self.get(path)
             self.assertEqual(response.status_code, 404, path)
             self.assertFalse(response.headers["content-type"].startswith("text/html"), path)
+
+    def test_a_path_that_tries_to_escape_is_not_a_page(self):
+        # /learn/..%2fapp arrives here decoded as a path with a dot-segment; it must answer like the rest of the app
+        # (JSON, the same shape the /learn route uses) rather than with the site's page.
+        response = self.get("/learn/../app")
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(response.headers["content-type"].startswith("application/json"))
+        # An asset path keeps the bare 404 it always had, whatever it tries to reach.
+        response = self.get("/assets/../app")
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(response.headers["content-type"].startswith("text/html"))
 
     def test_a_real_file_is_still_served(self):
         scope = {"type": "http", "method": "GET", "path": "/", "headers": [(b"accept", b"text/html")]}
