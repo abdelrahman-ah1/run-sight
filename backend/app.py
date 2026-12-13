@@ -33,7 +33,9 @@ from fastapi import FastAPI, Request
 from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -978,6 +980,35 @@ if PUBLIC and (STATIC_DIR / "index.html").is_file():
         return HTMLResponse(page, headers={"cache-control": "no-cache"})
 
 
+NOT_FOUND_HTML = (PAGES_DIR / "404.html").read_text(encoding="utf-8")
+# A miss on one of these is not a page: a missing script or brand file should stay a bare 404, and an unknown API path
+# must answer in JSON rather than with the site's HTML.
+NOT_A_PAGE = ("/api/", "/assets/", "/brand/", "/examples/")
+
+
+class Frontend(StaticFiles):
+    """The built app, with the site's own page for an address that does not exist.
+
+    StaticFiles answers a miss with a bare "Not Found". A visitor who mistypes a URL, or follows a stale link from
+    somewhere else, should get a page that looks like the site and leads back into it, with the 404 status so a crawler
+    still knows the address is not a page."""
+
+    async def get_response(self, path, scope):
+        try:
+            response = await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            return self.missing(scope)
+        if response.status_code == 404:
+            return self.missing(scope)
+        return response
+
+    def missing(self, scope):
+        if scope.get("path", "").startswith(NOT_A_PAGE):
+            return PlainTextResponse("Not Found", status_code=404)
+        return HTMLResponse(NOT_FOUND_HTML, status_code=404, headers={"cache-control": "no-store"})
+
+
 if PUBLIC and STATIC_DIR.is_dir():
-    from fastapi.staticfiles import StaticFiles
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="frontend")
+    app.mount("/", Frontend(directory=STATIC_DIR, html=True), name="frontend")
