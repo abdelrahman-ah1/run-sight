@@ -6,15 +6,18 @@
 <title>Page not found · RunSight</title>
 <meta name="description" content="That address is not a page on RunSight. The visualizer and the topic pages are one click away.">
 <meta name="robots" content="noindex,follow">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f9">
-<meta name="theme-color" content="#0d0f12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9">
+<script>try{if(localStorage.getItem('codeviz.theme.v1')==='dark'){document.documentElement.setAttribute('data-theme','dark');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content','#0d0f12')}}catch(e){}</script>
 <style>
   /* A quiet utility page, not a hero: normal text sizes, plain links, the pointer diagram as an illustration beside the
      message rather than a headline. The only motion is the wire drawing itself and the box fading in. */
-  :root { color-scheme: light dark; --bg: #f6f7f9; --panel: #ffffff; --raised: #f0f2f5; --text: #15181d; --muted: #555e6b;
+  /* Light is the default here, whatever the system says: the app follows the system, but a utility page should not turn
+     dark under a reader who never asked. Dark comes back only when the reader chose it in the app (codeviz.theme.v1),
+     which the one-line script above reads; with JavaScript off the page is simply light. */
+  :root { color-scheme: light; --bg: #f6f7f9; --panel: #ffffff; --raised: #f0f2f5; --text: #15181d; --muted: #555e6b;
     --line: #d5dae1; --accent: #2f5fd0; --wire: #7c8797; --null: #b3261e; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0d0f12; --panel: #14171c; --raised: #1b2027; --text: #e8eaed;
-    --muted: #9aa3ae; --line: #2e3540; --accent: #7aa8ff; --wire: #6f7a88; --null: #ff8b84; } }
+  html[data-theme="dark"] { color-scheme: dark; --bg: #0d0f12; --panel: #14171c; --raised: #1b2027; --text: #e8eaed;
+    --muted: #9aa3ae; --line: #2e3540; --accent: #7aa8ff; --wire: #6f7a88; --null: #ff8b84; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; background: var(--bg); color: var(--text);
