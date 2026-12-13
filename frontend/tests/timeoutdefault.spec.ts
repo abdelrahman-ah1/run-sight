@@ -47,6 +47,8 @@ test('Huffman example: default C++ limit completes; 2 s override gives neutral i
   const d = page.locator('.diagnostics');
   await expect(d).toContainText('capture is incomplete');
   await expect(d).not.toContainText('endless loop');
-  await expect(d).toContainText('Memory leak');
+  // The leak comes from the separate whole-run memory check, which runs beside the recording, so wait for it rather than
+  // racing it: the two 30 s waits above are the same kind of wait.
+  await expect(d).toContainText('Memory leak', { timeout: 30000 });
   await page.screenshot({ path: `${SHOTS}/huffman-timeout.png`, fullPage: true });
 });

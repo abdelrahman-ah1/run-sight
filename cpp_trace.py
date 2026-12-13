@@ -37,6 +37,9 @@ HERE = Path(__file__).resolve().parent
 WORKER = HERE / "cpp_gdb_worker.py"
 SOURCE_NAME = "main.cpp"
 COMPILE_TIMEOUT = 20.0
+# The whole-run memory check's floor, in seconds. The Time limit is the user's recording budget; a sub-second limit must not
+# also starve the check that runs the program once from start to finish. See sanitizer_check.
+SANITIZER_MIN_TIMEOUT = 2.0
 # A build that uses the precompiled <bits/stdc++.h> spends its time instantiating templates, not parsing: the same
 # small program has measured 4-22 s on the server, either side of the 20 s above. It gets the 2x the header build itself
 # gets, so a slow machine finishes the compile a visitor is waiting for instead of reporting a timeout a second later.
@@ -1087,14 +1090,19 @@ def sanitizer_check(gpp, root, source, timeout, env, result, cancel=None):
         san_env["LSAN_OPTIONS"] = "color=0"
         san_cwd = root / "run_san"
         san_cwd.mkdir(exist_ok=True)
+        # The Time limit is the user's choice about how long to record, not a budget for this whole-run check: a recording
+        # cut to a fraction of a second still needs the program run once from start to finish to find a leak. Measured here,
+        # a small program under ASan takes about 20 ms, but a loaded machine pays for the sandbox and ASan startup out of the
+        # same clock, so the check gets a floor. A program that really does run long still hits it and still says so.
+        san_budget = max(timeout, SANITIZER_MIN_TIMEOUT)
         with open(root / "stdin.txt", "rb") as fin, open(root / "san_out.txt", "wb") as out, open(root / "san_err.txt", "wb") as err:
             def watch():
                 try:
                     return "output_limit" if (root / "san_out.txt").stat().st_size > 1_000_000 else None
                 except OSError:
                     return None
-            _, timed_out, _ = run_limited([str(built["exe"])], san_cwd, timeout, san_env, stdin=fin, stdout=out, stderr=err, watch=watch,
-                                          cpu=timeout + 5, cancel=cancel, writable=[root], readable=[built["exe"]])
+            _, timed_out, _ = run_limited([str(built["exe"])], san_cwd, san_budget, san_env, stdin=fin, stdout=out, stderr=err, watch=watch,
+                                          cpu=san_budget + 5, cancel=cancel, writable=[root], readable=[built["exe"]])
         result["timed_out"] = timed_out
         result["diagnostics"] = diags + parse_sanitizer(read_text(root / "san_err.txt", 400000))
     except Exception as exc:  # the checker must never take the trace down with it
