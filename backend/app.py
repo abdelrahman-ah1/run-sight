@@ -308,7 +308,9 @@ def content_security_policy():
     return "; ".join([
         "default-src 'self'",
         f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' "
-        f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' https://*.clarity.ms https://www.googletagmanager.com "
+        f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' "
+        # backend/pages/404.html: the one line that reads the reader's theme choice before the page paints.
+        f"'sha256-eXXaqKkQUGViZACGsIR7rMWOWdDE1H5+gt/ka11BsB8=' https://*.clarity.ms https://www.googletagmanager.com "
         f"https://static.cloudflareinsights.com {turnstile}".strip(),
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com https://www.googletagmanager.com "
@@ -1005,8 +1007,13 @@ class Frontend(StaticFiles):
         return response
 
     def missing(self, scope):
-        if scope.get("path", "").startswith(NOT_A_PAGE):
+        path = scope.get("path", "")
+        if path.startswith(NOT_A_PAGE):
             return PlainTextResponse("Not Found", status_code=404)
+        # A path that tries to walk out of the site is not a page either: answer the way the rest of the app does for a
+        # rejected path, in JSON, so a traversal attempt never gets the site's page back.
+        if ".." in path.split("/") or "\\" in path:
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
         return HTMLResponse(NOT_FOUND_HTML, status_code=404, headers={"cache-control": "no-store"})
 
 
