@@ -2,10 +2,13 @@
 cookie, the security headers, the overload switch, /api/metrics, the run log and the terms and privacy pages.
 
 Real servers on their own ports (test_public.Server), and a fake Turnstile siteverify endpoint on another."""
+import base64
+import hashlib
 import http.server
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sys
 import tempfile
@@ -222,6 +225,24 @@ class PublicOps(unittest.TestCase):
         self.assertNotIn("{{", page)
         status, _, raw = s.get("/terms")
         self.assertEqual((status, "{{" in raw.decode(), "help@example.org" in raw.decode()), (200, False, True))
+        # The cookies page names every cookie the site actually sets, and the footer links to it from the other pages.
+        status, headers, raw = s.get("/cookies")
+        page = raw.decode()
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        for name in ("codeviz_visitor", "_ga", "_ga_XQWE0R0039", "_clck", "_clsk",
+                     "CLID", "MUID", "SRM_B", "MR", "SM", "ANONCHK"):
+            self.assertIn(name, page)
+        self.assertIn("help@example.org", page)
+        self.assertNotIn("{{", page)
+        self.assertIn('href="/cookies"', s.get("/privacy")[2].decode())
+        self.assertIn('href="/cookies"', s.get("/terms")[2].decode())
+        # The clear button's script is inline, so the policy has to name it by hash or the button does nothing at all.
+        self.assertIn("Clear these cookies and settings", page)
+        csp = headers["content-security-policy"]
+        for script in re.findall(r"<script>(.*?)</script>", (ROOT / "backend/pages/cookies.html").read_text(), re.S):
+            digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+            self.assertIn(f"'sha256-{digest}'", csp)
         unnamed = self.server(CODEVIZ_CONTACT="")   # the fallback is for a server that names no address at all
         self.assertIn("no contact address has been set", unnamed.get("/privacy")[2].decode())
 

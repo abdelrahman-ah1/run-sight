@@ -310,7 +310,9 @@ def content_security_policy():
         f"script-src 'self' 'sha256-zdThrPlc0bwvIUJaNPuVhDtnT3DwgwADT3bMg+Hdr8c=' "
         f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' "
         # backend/pages/404.html: the one line that reads the reader's theme choice before the page paints.
-        f"'sha256-eXXaqKkQUGViZACGsIR7rMWOWdDE1H5+gt/ka11BsB8=' https://*.clarity.ms https://www.googletagmanager.com "
+        f"'sha256-eXXaqKkQUGViZACGsIR7rMWOWdDE1H5+gt/ka11BsB8=' "
+        # backend/pages/cookies.html: the button that clears this site's analytics cookies and the stored settings.
+        f"'sha256-fs9qtk/inaiW/NbF004De+1rVJRTKbnVzT+V8SJLQPo=' https://*.clarity.ms https://www.googletagmanager.com "
         f"https://static.cloudflareinsights.com {turnstile}".strip(),
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https://*.clarity.ms https://c.bing.com https://www.googletagmanager.com "
@@ -919,6 +921,10 @@ if PUBLIC:
     @app.get("/privacy", response_class=HTMLResponse)
     def privacy():
         return policy_page("privacy")
+
+    @app.get("/cookies", response_class=HTMLResponse)
+    def cookies():
+        return policy_page("cookies")
 
     @app.get("/learn/{slug}", response_class=HTMLResponse)
     def learn(slug: str):
