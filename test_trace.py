@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import unittest
 from trace_capture import capture, SCHEMA
+import worker
 
 ROOT = Path(__file__).parent
 
@@ -145,11 +146,24 @@ class EdgeCases(unittest.TestCase):
         self.assertEqual(result["status"], "ok")
         # Only the first 40 reachable children are captured, with explicit truncation.
         self.assertIn("items", result["events"][-1]["truncated"])
-        # The cumulative object cap is 1,000 (a stopgap until the live-heap budget lands), so this needs more than 1,000
-        # distinct objects; 1,010 iterations is about 3,000 events, which is why the event limit is raised past that.
+        # The budget is one snapshot's heap, not everything the run has ever touched: a program that churns through
+        # thousands of objects finishes normally, because no single snapshot holds more than the cap.
         result = capture("a = []\nfor i in range(1010):\n    a[:] = [[]]\n", max_events=6000)
-        self.assertEqual(result["status"], "trace_limit")
-        self.assertEqual(result["limit_hit"], {"kind": "objects", "limit": 1000})
+        self.assertEqual(result["status"], "ok")
+        self.assertNotIn("limit_hit", result)
+        # What the cap does bound is a single snapshot: a grid built in one step keeps the nodes that fit and says how
+        # much it left out, and the run still ends normally.
+        result = capture("class N:\n    def __init__(self, v):\n        self.v = v\n"
+                         "grid = [[N(i * 40 + j) for j in range(40)] for i in range(40)]\nprint(len(grid))\n",
+                         max_events=10000)
+        self.assertEqual(result["status"], "ok")
+        drawn = [e for e in result["events"] if e["line"] == 5]
+        self.assertTrue(drawn, "the line after the grid is built must be recorded")
+        last = drawn[0]
+        self.assertEqual(len(last["heap"]), worker.MAX_NODES_PER_SNAPSHOT)
+        self.assertIn("orphans", last["truncated"])
+        self.assertGreater(last["unreached_heap"]["count"], 0)
+        self.assertGreater(last["unreached_heap"]["bytes"], 0)
 
     def test_deque_is_captured_front_to_back(self):
         result = capture("import collections\nd = collections.deque([1, 2, 3])\nd.appendleft(0)\nd.pop()\n")
