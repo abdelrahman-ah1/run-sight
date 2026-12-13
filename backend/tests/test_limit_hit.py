@@ -16,10 +16,11 @@ class LimitHit(unittest.TestCase):
         self.assertEqual(self.hit("for i in range(100):\n    a = i\n", max_events=10), ("trace_limit", {"kind": "events", "limit": 10}))
 
     def test_objects(self):
-        # The cumulative cap is 1,000 as a stopgap until the live-heap budget lands (worker.py, Encoder). Pinned here so
-        # changing it again is a deliberate edit to this test rather than a surprise in the UI.
+        # There is no cumulative object count any more: a program that creates and drops objects runs to its event
+        # limit, and what one snapshot may draw is budgeted separately (worker.py MAX_NODES_PER_SNAPSHOT). This used to
+        # stop at 1,000 objects with kind "objects".
         status, hit = self.hit("for i in range(1500):\n    xs = [[i]]\n", max_events=6000)
-        self.assertEqual((status, hit), ("trace_limit", {"kind": "objects", "limit": 1000}))
+        self.assertEqual((status, hit), ("ok", None))
 
     def test_a_full_plain_recording_reports_the_size_limit(self):
         # A visible heap of a few hundred objects fills 16 MiB of recording in about 1,400 events. This used to come back

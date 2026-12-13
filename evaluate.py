@@ -165,7 +165,11 @@ def cpp_steps(all_programs):
 # ---------------------------------------------------------------- 3. Limits
 PY_LIMITS = [
     ("events", "for i in range(100):\n    a = i\n", {"max_events": 10}),
-    ("objects", "for i in range(400):\n    xs = [[i]]\n", {"max_events": 2000}),
+    # One snapshot's heap is budgeted, not the whole run: this grid needs about 1,600 nodes in a single snapshot, so the
+    # snapshot keeps 300 and reports the rest instead of ending the run (worker.py MAX_NODES_PER_SNAPSHOT).
+    ("snapshot heap", "class N:\n    def __init__(self, v):\n        self.v = v\n"
+                      "grid = [[N(i * 40 + j) for j in range(40)] for i in range(40)]\nprint(len(grid))\n",
+     {"max_events": 10000}),
     ("stack depth", "def f(n):\n    return f(n + 1)\nf(0)\n", {"max_events": 2000}),
     ("output", "for i in range(100):\n    print('x' * 50)\n", {"max_output": 100}),
     ("time", "x = sum(range(10 ** 10))\n", {"timeout": 0.4}),
@@ -185,12 +189,13 @@ def limits():
     rows = []
     for name, src, kw in PY_LIMITS:
         r = capture(src, **kw)
-        rows.append(("Python", name, r["status"], json.dumps(r.get("limit_hit")), len(r["events"])))
+        over = next((e["unreached_heap"]["count"] for e in r["events"] if e.get("unreached_heap")), 0)
+        rows.append(("Python", name, r["status"], json.dumps(r.get("limit_hit")), len(r["events"]), over or ""))
     if HAVE_CPP:
         for name, src, events, timeout in CPP_LIMITS:
             r = cpp_trace.capture_cpp(src, "", timeout, events)
             rows.append(("C++", name, r["status"], json.dumps(r.get("limit_hit")), len(r["events"])))
-    table(["Language", "Limit reached", "Status", "limit_hit", "Steps kept"], rows)
+    table(["Language", "Limit reached", "Status", "limit_hit", "Steps kept", "Not drawn"], rows)
 
 
 # ---------------------------------------------------------------- 4. Cost

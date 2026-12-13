@@ -70,9 +70,11 @@ Values are tagged:
 
 Heap nodes describe exact built-in lists/tuples (`items`), `collections.deque` (`items`, front-to-back order), sets and frozensets (`items`: sorted when every element is a built-in number or string of one kind, so comparing runs no program code, otherwise in iteration order; a set has no positions, so a viewer shows no indexes), dictionaries (`entries`, an ordered list of key/value pairs), or ordinary objects (`fields`). Other types can be opaque nodes. Custom container subclasses, slots and descriptors are not modeled as normal supported data structures.
 
-IDs persist across snapshots in one run. They are not memory addresses and are not comparable across runs. Shared references use the same ID. A shallow copy has a different outer ID but may share nested IDs. A cycle can refer to a node already present in the same heap.
+IDs persist across snapshots in one run for as long as the run can still reach the object. They are not memory addresses and are not comparable across runs. Shared references use the same ID. A shallow copy has a different outer ID but may share nested IDs. A cycle can refer to a node already present in the same heap.
 
-Object IDs are assigned in encounter order. Do not attach meaning to `o1` versus `o2`. The encoder pins up to 300 objects so Python cannot reuse an old object's address for a new object. That changes garbage-collection behavior. A missing node later means it is no longer reachable from the captured roots, not proof it was freed.
+Object IDs are assigned in encounter order and a number is never handed out twice, so one ID always names one object: a viewer may remember where it drew a node and highlight it later. Do not attach meaning to `o1` versus `o2`. An object keeps its ID while the run still holds it. The recorder keeps a strong reference to everything it has given an ID to, and lets go only under a bound: once it is tracking more than 2,000 objects, or more than 32 MiB of them by `sys.getsizeof` (the objects themselves, not what they point at), it forgets the oldest ones it can no longer reach from the captured roots and they become collectable, cycles included. A program that keeps creating objects therefore runs on instead of stopping at a count, and a program that churns through large objects cannot pin the worker out of its memory allowance.
+
+An object that is only reachable through a closure or a suspended generator frame is not drawn while that code is not running, so it does not appear in those snapshots; if the recorder is still tracking it, it keeps its ID and comes back as the same node. A missing node means the object is not reachable from the captured roots in that snapshot, not proof it was freed.
 
 Every snapshot is serialized immediately. Mutating a list later does not rewrite earlier snapshots. A viewer can replay snapshots in either direction without executing the program again.
 
@@ -80,7 +82,7 @@ Every snapshot is serialized immediately. Mutating a list later does not rewrite
 
 The starter captures only frames from its synthetic source filename, not imported library internals. Supported input is single-file, single-threaded, synchronous Python. Generators, generator expressions, async functions and await are rejected by a syntax-tree check. Imports are not blocked, but library internals, external state and threads are not visualized. Dynamic `exec`/`eval` code, arbitrary I/O, descriptors, slots and process management are outside the supported contract.
 
-Per snapshot: 32 captured frames, depth 16, 40 locals per frame, 40 list items/dictionary entries/fields per node. Partial snapshots contain explicit `truncated` markers. A consumer must keep those markers visible. `status: ok` can coexist with snapshot truncation, which is why `complete` alone is not enough for a correctness claim.
+Per snapshot: 32 captured frames, depth 16, 40 locals per frame, 40 list items/dictionary entries/fields per node, and 300 heap nodes (past that the snapshot keeps what fits and reports `unreached_heap`). Partial snapshots contain explicit `truncated` markers. A consumer must keep those markers visible. `status: ok` can coexist with snapshot truncation, which is why `complete` alone is not enough for a correctness claim.
 
 Defaults: 500 events, 8,192 output characters per stream, 2-second wall timeout. Source cap: 64 KiB. Stdin cap: 8 KiB. Configurable public limits are validated in the parent. Unix best-effort caps are 256 MiB address space, 16 MiB per file and 3 CPU seconds. They are process guardrails, not security or a total disk quota.
 
@@ -94,9 +96,14 @@ Heap nodes: `storage` ("stack"|"heap"|"global"), `address`, `freed` (bool, obser
 Container adaptors `std::queue`, `std::stack` and `std::priority_queue` are captured as `items` read from the adaptor's underlying container: `std::queue` runs front to back, `std::stack` bottom to top, and `std::priority_queue` keeps heap order (its real storage order, not sorted order). The node `type` is the adaptor's base name (for example `std::stack`), with `element_type` from the first template argument.
 Frame named `<globals>` holds C++ globals. Readers that ignore unknown fields keep working.
 
-## Optional `unreached_heap` (C++ snapshots)
+## Optional `unreached_heap`
 
 An event may carry `"unreached_heap": {"count": N, "bytes": B}`: live heap blocks the program allocated (and has not freed) that this snapshot could not draw. Every live block is drawn, either as its type (see `orphan`) or as raw bytes (`"type": "untyped block"`), so this appears only when the per-snapshot node budget (300 nodes) ran out; `truncated` then also contains `orphans`. It is a count, not a diagnosis. A consumer should show it. Absent means every tracked live block is drawn.
+
+Python writes the same field when one snapshot reaches more heap nodes than its 300-node budget: the nodes that fit are
+drawn, references to the rest are omitted as `{"kind": "truncated", "type": "unreached"}`, and `truncated` also contains
+`orphans`. There `count` and `bytes` cover the objects the walk reached after the budget ran out; the walk stops
+descending there, so both are a lower bound. A program is never stopped for having a large visible heap.
 
 ## Optional `orphan` on heap objects (C++)
 
