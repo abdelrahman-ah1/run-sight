@@ -21,6 +21,56 @@
 <link rel="apple-touch-icon" href="./brand/apple-touch-icon.png"/>
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7f9"/>
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d0f12"/>
+<style>
+  /* The first paint, before React has mounted: a skeleton of the visualizer itself, an editor on the left and the
+     drawing canvas on the right, so the screen is never blank and the wait reads as the page arriving. It reserves the
+     first viewport, which is what keeps the intro served below #root from being visible at the top and then jumping
+     down when the app renders. React replaces #root's children when it mounts, so this needs no script to remove it. */
+  .rs-skeleton { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; gap: 18px;
+    padding: 20px 28px 28px; background: #f6f7f9; color: #15181d; }
+  .rs-skeleton, .rs-skeleton * { box-sizing: border-box; }
+  .rs-sk-bar, .rs-sk-panel { background: #ffffff; border: 1px solid #e2e6eb; border-radius: 14px; }
+  .rs-sk-line { background: #e2e6eb; border-radius: 6px; height: 10px; }
+  .rs-sk-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 40px; flex: none; }
+  .rs-sk-brand { display: flex; align-items: center; gap: 10px; }
+  .rs-sk-mark { width: 22px; height: 22px; border-radius: 6px; background: #e2e6eb; }
+  .rs-sk-name { width: 92px; height: 12px; }
+  .rs-sk-actions { display: flex; gap: 8px; }
+  .rs-sk-pill { width: 96px; height: 32px; border-radius: 10px; background: #ffffff; border: 1px solid #e2e6eb; }
+  .rs-sk-pill.sm { width: 64px; }
+  .rs-sk-title { display: flex; flex-direction: column; gap: 8px; flex: none; }
+  .rs-sk-controls { display: flex; gap: 8px; flex: none; }
+  .rs-sk-status { display: flex; align-items: center; gap: 14px; flex: none; padding: 12px 4px 2px; }
+  .rs-sk-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 18px; min-height: 220px; }
+  .rs-sk-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+  .rs-sk-panel-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+  .rs-sk-dot { width: 9px; height: 9px; border-radius: 50%; background: #e2e6eb; }
+  .rs-sk-tab { width: 58px; height: 9px; border-radius: 5px; background: #e2e6eb; }
+  .rs-sk-code { display: flex; flex-direction: column; gap: 11px; margin-top: 4px; }
+  .rs-sk-row { display: flex; align-items: center; gap: 12px; }
+  .rs-sk-num { width: 16px; height: 9px; border-radius: 4px; background: #eef1f4; flex: none; }
+  .rs-sk-canvas { align-items: stretch; }
+  .rs-sk-graph { position: relative; flex: 1; border-radius: 10px; border: 1px dashed #e2e6eb; min-height: 180px; }
+  .rs-sk-node { position: absolute; border: 1px solid #e2e6eb; border-radius: 8px; background: #f6f7f9;
+    display: flex; flex-direction: column; justify-content: center; gap: 7px; padding: 0 12px; }
+  .rs-sk-wire { position: absolute; height: 1px; background: #e2e6eb; transform-origin: 0 0; }
+  .rs-sk-pulse { animation: rs-sk-breathe 2.6s ease-in-out infinite; }
+  @keyframes rs-sk-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+  @media (prefers-color-scheme: dark) {
+    .rs-skeleton { background: #0d0f12; color: #e8eaed; }
+    .rs-sk-bar, .rs-sk-panel, .rs-sk-pill { background: #14171c; border-color: #20252c; }
+    .rs-sk-line, .rs-sk-mark, .rs-sk-dot, .rs-sk-tab, .rs-sk-num, .rs-sk-wire { background: #20252c; }
+    .rs-sk-num { background: #191d23; }
+    .rs-sk-graph { border-color: #20252c; }
+    .rs-sk-node { background: #14171c; border-color: #20252c; }
+  }
+  @media (prefers-reduced-motion: reduce) { .rs-sk-pulse { animation: none; } }
+  @media (max-width: 860px) {
+    .rs-skeleton { padding: 14px 14px 18px; gap: 14px; }
+    .rs-sk-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; }
+    .rs-sk-pill { width: 72px; }
+  }
+</style>
 <meta property="og:type" content="website"/>
 <meta property="og:site_name" content="RunSight"/>
 <meta property="og:title" content="RunSight | Python and C++ code visualizer"/>
@@ -50,8 +100,60 @@
 </script>
 </head>
 <body>
-<div id="root"></div>
+<div id="root">
+  <!-- The skeleton of the app, in the HTML, so the first paint is the visualizer arriving rather than a blank screen.
+       React replaces this when it mounts; nothing here is scripted, and a browser without JavaScript never sees it. -->
+  <div class="rs-skeleton" aria-hidden="true">
+    <div class="rs-sk-head">
+      <div class="rs-sk-brand"><span class="rs-sk-mark rs-sk-pulse"></span><span class="rs-sk-line rs-sk-name rs-sk-pulse"></span></div>
+      <div class="rs-sk-actions"><span class="rs-sk-pill sm"></span><span class="rs-sk-pill"></span></div>
+    </div>
+    <div class="rs-sk-title">
+      <span class="rs-sk-line rs-sk-pulse" style="width:38%;height:18px;border-radius:7px"></span>
+      <span class="rs-sk-line rs-sk-pulse" style="width:24%;height:10px;animation-delay:.2s"></span>
+    </div>
+    <div class="rs-sk-controls">
+      <span class="rs-sk-pill"></span><span class="rs-sk-pill"></span><span class="rs-sk-pill sm"></span><span class="rs-sk-pill"></span>
+    </div>
+    <div class="rs-sk-body">
+      <div class="rs-sk-panel rs-sk-editor">
+        <div class="rs-sk-panel-head"><span class="rs-sk-dot rs-sk-pulse"></span><span class="rs-sk-tab rs-sk-pulse"></span><span class="rs-sk-tab rs-sk-pulse" style="width:40px"></span></div>
+        <div class="rs-sk-code">
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.00s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:62%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.12s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:44%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.24s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:72%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.36s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:30%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.48s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:56%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.60s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:50%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.72s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:26%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.84s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:66%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:0.96s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:38%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:1.08s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:60%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:1.20s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:32%"></span></div>
+        <div class="rs-sk-row rs-sk-pulse" style="animation-delay:1.32s"><span class="rs-sk-num"></span><span class="rs-sk-line" style="width:70%"></span></div>
+        </div>
+      </div>
+      <div class="rs-sk-panel rs-sk-canvas">
+        <div class="rs-sk-panel-head"><span class="rs-sk-dot rs-sk-pulse"></span><span class="rs-sk-tab rs-sk-pulse" style="width:72px"></span></div>
+        <div class="rs-sk-graph">
+          <span class="rs-sk-node rs-sk-pulse" style="left:8%; top:22%; width:26%; height:64px; animation-delay:.1s"><span class="rs-sk-line" style="width:38%;height:7px"></span><span class="rs-sk-line" style="width:58%;height:7px"></span></span>
+          <span class="rs-sk-node rs-sk-pulse" style="left:44%; top:12%; width:24%; height:56px; animation-delay:.35s"><span class="rs-sk-line" style="width:44%;height:7px"></span><span class="rs-sk-line" style="width:52%;height:7px"></span></span>
+          <span class="rs-sk-node rs-sk-pulse" style="left:47%; top:56%; width:22%; height:52px; animation-delay:.6s"><span class="rs-sk-line" style="width:40%;height:7px"></span><span class="rs-sk-line" style="width:56%;height:7px"></span></span>
+          <span class="rs-sk-node rs-sk-pulse" style="left:74%; top:34%; width:20%; height:58px; animation-delay:.85s"><span class="rs-sk-line" style="width:46%;height:7px"></span><span class="rs-sk-line" style="width:50%;height:7px"></span></span>
+          <span class="rs-sk-wire rs-sk-pulse" style="left:34%; top:40%; width:11%; animation-delay:.2s"></span>
+          <span class="rs-sk-wire rs-sk-pulse" style="left:68%; top:38%; width:7%; animation-delay:.45s"></span>
+        </div>
+      </div>
+    </div>
+    <div class="rs-sk-status">
+      <span class="rs-sk-line rs-sk-pulse" style="width:22%;height:9px"></span>
+      <span class="rs-sk-line rs-sk-pulse" style="width:14%;height:9px;animation-delay:.3s"></span>
+      <span class="rs-sk-line rs-sk-pulse" style="width:9%;height:9px;animation-delay:.6s"></span>
+    </div>
+  </div>
+</div>
 <noscript>
+<style>.rs-skeleton { display: none; }</style>
 <h1>RunSight</h1>
 <p>RunSight records a Python or C++ program once, then lets you step through it forwards and backwards, with every variable, object and pointer drawn where it lives. Replaying never runs your code again.</p>
 <p>The visual replay needs JavaScript. Without it you can still read the <a href="/terms">terms of use</a> and the <a href="/privacy">privacy notice</a>.</p>
