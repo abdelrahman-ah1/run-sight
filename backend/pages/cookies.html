@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<script>
+(function(w,d,s,l,i){
+  w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});
+  var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';
+  j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-P8HGS6V3');
+</script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cookies · RunSight</title>
+<meta name="description" content="Every cookie RunSight sets, and the ones Microsoft sets for it: what each is for and how long it lasts.">
+<link rel="canonical" href="https://runsight.tech/cookies">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1117">
+<style>
+  :root { color-scheme: light dark; --text: #1f2328; --muted: #59636e; --bg: #ffffff; --line: #d1d9e0; --link: #0969da; }
+  @media (prefers-color-scheme: dark) { :root { --text: #e6edf3; --muted: #9198a1; --bg: #0d1117; --line: #3d444d; --link: #4493f8; } }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 2rem 16px 4rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; }
+  .muted { color: var(--muted); }
+  a { color: var(--link); }
+  code { font-size: .9em; }
+  .table { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; vertical-align: top; padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--line); }
+  nav { margin-bottom: 1.5rem; }
+  /* This page carries a five-column table, so it takes more width than the prose pages, and the party column stays on one line. */
+  main { max-width: 56rem; }
+  table { table-layout: fixed; }
+  th:nth-child(1), td:nth-child(1) { width: 19%; }
+  th:nth-child(2), td:nth-child(2) { width: 17%; }
+  th:nth-child(3), td:nth-child(3) { width: 9%; white-space: nowrap; }
+  th:nth-child(5), td:nth-child(5) { width: 15%; }
+  td code { overflow-wrap: anywhere; }
+  /* The clear block is its own bordered panel with a small heading, so it can be found while scrolling a long table,
+     and the answer to a click gets a tinted box of its own instead of reading as more prose. Quiet throughout: a thin
+     border, no accent fill, no shadow. */
+  .clear { margin: 2rem 0 0; padding: 1rem 1.15rem 1.15rem; border: 1px solid var(--line); border-radius: 10px; }
+  .clear h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  .clear p { margin: 0 0 .8rem; max-width: 46rem; }
+  .clear button { font: inherit; font-size: .95rem; padding: .5rem .9rem; border: 1px solid var(--line);
+    border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; }
+  .clear button:hover { border-color: color-mix(in srgb, var(--text) 35%, var(--line)); }
+  .clear button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  #cleared { margin: .9rem 0 0; padding: .6rem .75rem; border-radius: 8px;
+    background: color-mix(in srgb, var(--text) 7%, transparent); }
+  #cleared:empty { display: none; }                      /* no tinted box until there is something to report */
+  /* On a phone a five-column table cannot be read, so each cookie becomes its own block with the field names in front. */
+  @media (max-width: 640px) {
+    table, tbody, tr, td { display: block; }
+    table { table-layout: auto; }
+    tr:first-child { display: none; }                      /* the header row */
+    tr { border-bottom: 1px solid var(--line); padding: .7rem 0; }
+    td { width: auto !important; border: 0; padding: .1rem 0; white-space: normal !important; }
+    td:first-child { font-weight: 600; margin-bottom: .2rem; }
+    td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  }
+</style>
+</head>
+<body><main>
+<nav><a href="/">RunSight</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></nav>
+<h1>Cookies</h1>
+<p class="muted">Last updated December 13, 2026</p>
+<p>RunSight uses cookies for two small jobs: telling one browser from the next so that each gets a fair share of runs, and letting
+the two analytics services I use count a visit once instead of on every page. The site runs no ads and sets nothing to target an
+ad at you.</p>
+<p>Five of these are set on this site and I can read them back. Six more are set by Microsoft on its own domains and this site
+cannot read them; two of those appear on both <code>clarity.ms</code> and <code>bing.com</code>, which is why a browser can hold
+eight Microsoft cookies from six names.</p>
+<div class="table">
+<table>
+<tr><th>Cookie</th><th>Set by</th><th>Party</th><th>What it is for</th><th>How long</th></tr>
+<tr><td><code>codeviz_visitor</code></td><td data-label="Set by">this site</td><td data-label="Party">first party</td><td data-label="What it is for">A random number and its signature, so each browser gets its fair share of runs even when a whole class shares one network
+address. Given on the first run, not on reading a page.</td><td data-label="How long">A year, or a week when the browser check is on</td></tr>
+<tr><td><code>_ga</code></td><td data-label="Set by">Google Analytics</td><td data-label="Party">first party</td><td data-label="What it is for">A random identifier for the browser, so the page views here count as one visitor rather than a new one on every page.</td><td data-label="How long">Two years</td></tr>
+<tr><td><code>_ga_XQWE0R0039</code></td><td data-label="Set by">Google Analytics</td><td data-label="Party">first party</td><td data-label="What it is for">The same identifier, kept for this site's own Analytics data stream.</td><td data-label="How long">Two years</td></tr>
+<tr><td><code>_clck</code></td><td data-label="Set by">Microsoft Clarity</td><td data-label="Party">first party</td><td data-label="What it is for">Clarity's identifier for the browser, so the visits it records are one browser's visits.</td><td data-label="How long">A year</td></tr>
+<tr><td><code>_clsk</code></td><td data-label="Set by">Microsoft Clarity</td><td data-label="Party">first party</td><td data-label="What it is for">Joins the pages of one visit into one recording instead of several.</td><td data-label="How long">A day</td></tr>
+<tr><td><code>CLID</code></td><td data-label="Set by">Microsoft Clarity (<code>clarity.ms</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Clarity's own identifier, set on its domain.</td><td data-label="How long">A year</td></tr>
+<tr><td><code>MUID</code></td><td data-label="Set by">Microsoft (<code>clarity.ms</code> and <code>bing.com</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Microsoft's identifier for the browser, used across its services.</td><td data-label="How long">About a year</td></tr>
+<tr><td><code>SRM_B</code></td><td data-label="Set by">Microsoft (<code>clarity.ms</code> and <code>bing.com</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Microsoft's identifier for the browser, alongside <code>MUID</code>.</td><td data-label="How long">About a year</td></tr>
+<tr><td><code>MR</code></td><td data-label="Set by">Microsoft (<code>clarity.ms</code> and <code>bing.com</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Marks a recent visit for Microsoft's services.</td><td data-label="How long">A week</td></tr>
+<tr><td><code>SM</code></td><td data-label="Set by">Microsoft (<code>c.clarity.ms</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Holds a marker for the current visit.</td><td data-label="How long">Until the browser closes</td></tr>
+<tr><td><code>ANONCHK</code></td><td data-label="Set by">Microsoft (<code>c.clarity.ms</code>)</td><td data-label="Party">third party</td><td data-label="What it is for">Marks a visit without identifying the browser.</td><td data-label="How long">A day</td></tr>
+</table>
+</div>
+<p>Two things are stored in your browser that are not cookies: your current draft in local storage, so a refresh does not lose
+it, and an entry in session storage that Clarity uses for the same visit. Your theme and detail setting are stored there too, but
+only once you change them. None of it leaves your browser.</p>
+<div class="clear" id="clear" hidden>
+<h2>What this page can clear</h2>
+<p>This button clears the Google Analytics and Clarity cookies this page can read and the draft, theme and detail settings in
+this browser; it cannot clear <code>codeviz_visitor</code>, which the server holds, or Microsoft's cookies on
+<code>clarity.ms</code> and <code>bing.com</code>, which your browser's settings clear. The analytics scripts can set new ones again as soon as they run.</p>
+<button type="button" id="clear-button">Clear these cookies and settings</button>
+<p id="cleared" role="status" aria-live="polite"></p>
+</div>
+<p>The <a href="/privacy">privacy page</a> says what the site keeps and for how long, including what Clarity and Google Analytics
+record. Questions about any of this: {{contact}}.</p>
+</main>
+<script>
+(function () {
+  var block = document.getElementById('clear'), button = document.getElementById('clear-button'), out = document.getElementById('cleared');
+  if (!block || !button || !out) return;
+  block.hidden = false;                                  // no script, no button: nothing to click that cannot work
+  var targets = /^(_ga|_ga_.+|_clck|_clsk)$/;            // the first-party analytics cookies this page can read
+  var keys = ['codeviz.draft.v1', 'codeviz.theme.v1', 'codeviz.detail.v1'];
+  function cookieNames() {
+    return document.cookie.split(';').map(function (p) { return p.split('=')[0].trim(); }).filter(Boolean);
+  }
+  function present() {
+    return cookieNames().filter(function (name) { return targets.test(name); });
+  }
+  function drop(name) {
+    var hosts = ['', location.hostname, '.' + location.hostname];
+    for (var i = 0; i < hosts.length; i++) {
+      var scope = hosts[i] ? '; domain=' + hosts[i] : '';
+      document.cookie = name + '=; Max-Age=0; path=/' + scope;
+      document.cookie = name + '=; Max-Age=0; path=/api' + scope;
+    }
+  }
+  function list(names) {
+    return names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  }
+  button.addEventListener('click', function () {
+    var had = present();
+    had.forEach(drop);
+    var cleared = [];
+    keys.forEach(function (key) {
+      try { if (localStorage.getItem(key) !== null) { localStorage.removeItem(key); cleared.push(key); } } catch (e) {}
+    });
+    try {
+      Object.keys(sessionStorage).forEach(function (key) {
+        if (/^_cltk/.test(key)) { sessionStorage.removeItem(key); cleared.push(key); }
+      });
+    } catch (e) {}
+    // Say what is true now, then check again a moment later: an analytics script can set its cookie back while this runs,
+    // and the sentence has to match what the browser holds rather than what this page meant to do.
+    function say() {
+      var now = present();
+      var gone = had.filter(function (name) { return now.indexOf(name) < 0; });
+      var back = had.filter(function (name) { return now.indexOf(name) >= 0; });
+      var said = gone.concat(cleared).length ? 'Cleared ' + list(gone.concat(cleared)) + '.'
+        : 'Nothing in that list was set, so nothing changed.';
+      if (back.length) said += ' The analytics script set ' + list(back) + ' again straight away.';
+      out.textContent = said + ' codeviz_visitor and Microsoft\'s cookies on clarity.ms and bing.com are still there,' +
+        ' and your browser\'s own settings clear those.';
+    }
+    say();
+    window.setTimeout(say, 1200);
+  });
+})();
+</script>
+</body>
+</html>
