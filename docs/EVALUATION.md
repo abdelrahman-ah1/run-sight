@@ -170,6 +170,48 @@ snapshot (250 boxes in one list) is where it costs most.
 - **Large programs in general.** The cost tables use small programs chosen to grow along one dimension (steps, or heap
   size). Real programs that hit several limits at once were not measured.
 
+## 7. Choosing the Event limit default
+
+The Event limit selector used to open at 500 steps. Most real programs pass that within the first second, and the run
+then stops with a message asking for a higher limit, so the default was measured against four programs:
+
+| Program | Steps it needs | What 500 kept | What 1,000 kept | What 2,000 kept |
+| --- | --- | --- | --- | --- |
+| `fib(30)`, a small script | 69 | 69 steps, 0.03 MB, 15 ms, ok | same | same |
+| Linked list, n = 250 (section 4) | 1,509 | 500, 0.28 MB, 59 ms, stopped | 1,000, 0.58 MB, 104 ms, stopped | 1,509, 0.89 MB, 151 ms, ok |
+| 3,000-element list filled in a 2,000-iteration loop (visible heap grows) | 4,005 | 500, 0.20 MB, 30 ms, stopped | 1,000, 0.33 MB, 47 ms, stopped | 2,000, 0.61 MB, 79 ms, stopped |
+| 4x4 N-Queens (a real student program) | 6,569 | 500, 0.54 MB, 66 ms, stopped | 1,000, 1.21 MB, 173 ms, stopped | 2,000, 2.56 MB, 368 ms, stopped |
+
+"Stopped" is `trace_limit` with `limit_hit.kind` of `events`; the size is the JSON the browser receives and the time is
+the backend's own `capture;dur` (one run each, Python 3.10, warm worker).
+
+Replay of those same recordings in the production build, Chromium, no CPU throttling:
+
+| Recording | Steps | Load ms | Step p95 ms | Seek p95 ms | Long tasks (total) | JS heap MB |
+| --- | --- | --- | --- | --- | --- | --- |
+| `fib(30)` | 69 | 118 | 34.2 | 33.5 | 0 | 20 |
+| Linked list, 500 | 500 | 215 | 34.6 | 87.0 | 5 (290 ms) | 29 |
+| Linked list, 1,000 | 1,000 | 212 | 34.8 | 93.2 | 9 (608 ms) | 35 |
+| Linked list, 1,509 | 1,509 | 213 | 56.0 | 90.5 | 12 (763 ms) | 42 |
+| Growing heap, 500 | 500 | 199 | 34.2 | 43.3 | 0 | 17 |
+| Growing heap, 1,000 | 1,000 | 166 | 34.9 | 44.5 | 0 | 17 |
+| Growing heap, 2,000 | 2,000 | 144 | 34.0 | 38.7 | 0 | 19 |
+| N-Queens, 500 | 500 | 191 | 41.9 | 96.1 | 9 (657 ms) | 26 |
+| N-Queens, 1,000 | 1,000 | 253 | 42.8 | 154.4 | 18 (1,329 ms) | 25 |
+| N-Queens, 2,000 | 2,000 | 423 | 69.2 | 165.3 | 26 (2,068 ms) | 38 |
+| N-Queens, all 6,569 steps, 8.28 MB | 6,569 | 571 | 84.6 | 320.3 | 41 (5,174 ms) | 134 |
+
+The step figure sits on the 33 ms floor of the method until a snapshot carries many distinct objects, so the event count
+alone does not set the cost: the growing-heap recording is cheaper to replay at 2,000 steps than the N-Queens one is at
+1,000, because its steps repeat the same list.
+
+**The default is 2,000 steps for Python and stays 500 for C++.** 2,000 is the first choice that lets the section 4
+linked-list benchmark and every bundled example finish without touching the selector, while the worst recording it
+produces is 2.56 MB, 16% of the 16 MiB recording-size limit, which stays as the backstop. C++ keeps 500 because a step
+costs about 1 ms under gdb: 2,000 steps would add roughly 2 s of recording and a 10 s time limit to every C++ run. A
+program that needs more than 2,000 steps, like the 4x4 N-Queens above, still stops and the message names the Event limit
+selector; the 10,000 choice records it in full (8.28 MB, 1.08 s) at the replay cost shown in the last row.
+
 ## How to rerun
 
 ```sh
