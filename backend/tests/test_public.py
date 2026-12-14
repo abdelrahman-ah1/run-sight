@@ -42,8 +42,9 @@ class Server:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         full = dict(os.environ, CODEVIZ_PUBLIC="1", CODEVIZ_STATIC=str(static),
-                    CODEVIZ_TOKEN_FILE=str(Path(self.folder.name) / "token"),
-                    CODEVIZ_METRICS_TOKEN=self.TOKEN, **env)
+                    CODEVIZ_TOKEN_FILE=str(Path(self.folder.name) / "token"))
+        full["CODEVIZ_METRICS_TOKEN"] = self.TOKEN
+        full.update(env)                     # a test may pass CODEVIZ_METRICS_TOKEN="" to run without one
         # The server's log goes to a file: a pipe nobody reads would stop the server once it filled up (one line per run).
         self.log = open(Path(self.folder.name) / "server.log", "w+b")
         self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", str(self.port)],
