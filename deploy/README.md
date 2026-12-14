@@ -90,7 +90,7 @@ Builds use the server's processors for a few minutes, so deploy at a quiet time.
 
 ## Monitoring
 
-- **Uptime:** an uptime check (Honeybadger, from the Student Pack) on `https://<your domain>/api/health` every minute, expecting status 200 and the text `"active":true`, so that a server whose sandbox stopped working counts as down.
+- **Uptime:** an uptime check (Honeybadger, from the Student Pack) on `https://<your domain>/api/health` every minute, expecting status 200 and the text `"status":"ok"`. The public body carries nothing about the machine; the sandbox state moved to `https://<your domain>/api/health/detail` with `Authorization: Bearer <CODEVIZ_METRICS_TOKEN>`, which answers `"active":true` while runs are sandboxed, so an external monitor that needs that check uses the token too.
 - **Metrics:** set `CODEVIZ_METRICS_TOKEN` (`openssl rand -hex 24` makes one), then point Grafana Cloud's or Datadog's Prometheus scraper at `https://<your domain>/api/metrics` with the header `Authorization: Bearer <token>`. It counts runs by status and language, run time, queue wait, refusals by reason, cache hits and visitor checks. Alert when busy refusals or rate limits keep rising, or when queue wait stays over a few seconds.
 - **Errors:** set `CODEVIZ_SENTRY_DSN` to a Sentry project's DSN. Reports keep where the server failed, never what a visitor sent: no code, input, output, cookies or addresses.
 

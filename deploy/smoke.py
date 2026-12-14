@@ -81,15 +81,39 @@ def wait_for_health(base, seconds):
         time.sleep(1)
 
 
-def check_health(health, quick):
-    sandbox = health.get("sandbox") or {}
-    check(health.get("status") == "ok" and sandbox.get("active") is True, "server up, every run sandboxed",
+def health_detail(base):
+    """The server's own build, sandbox and cache state: /api/health/detail, which the public /api/health no longer
+    publishes. It needs the same token as /api/metrics, read from this script's own environment."""
+    token = os.environ.get("CODEVIZ_METRICS_TOKEN", "").strip()
+    if not token:                               # on the server: the file the container itself reads
+        try:
+            for line in open("/etc/codeviz/app.env", encoding="utf-8"):
+                if line.strip().startswith("CODEVIZ_METRICS_TOKEN="):
+                    token = line.split("=", 1)[1].strip().strip("'\"")
+        except OSError:
+            token = ""
+    if not token:
+        return {}
+    status, _, text = request(base + "/api/health/detail", headers={"authorization": f"Bearer {token}"})
+    try:
+        return json.loads(text) if status == 200 else {}
+    except ValueError:
+        return {}
+
+
+def check_health(health, detail, quick):
+    check(health.get("status") == "ok", "server up", health.get("status", "?"))
+    if not detail:
+        print("note the sandbox, cache and build checks need CODEVIZ_METRICS_TOKEN in this script's environment")
+        return
+    sandbox = detail.get("sandbox") or {}
+    check(sandbox.get("active") is True, "every run sandboxed",
           f"sandbox {sandbox.get('mode')}, {'active' if sandbox.get('active') else 'NOT active'}")
     if quick:
         return
     check(sandbox.get("nested_namespaces") == "blocked", "runs cannot make namespaces of their own", sandbox.get("nested_namespaces", "?"))
-    check(health.get("public") is True, "public mode (per-visitor limits, sandbox required)")
-    cpp = health.get("cpp") or {}
+    check(detail.get("public") is True, "public mode (per-visitor limits, sandbox required)")
+    cpp = detail.get("cpp") or {}
     check(cpp.get("available", True) is not False, "C++ tools found", ", ".join(f"{k} {v}" for k, v in cpp.items() if k != "available")[:120])
 
 
@@ -174,7 +198,7 @@ def main():
     health = wait_for_health(base, args.wait)
     if health is None:
         return 1
-    check_health(health, args.quick)
+    check_health(health, health_detail(base), args.quick)
     if not args.quick:
         check(set(health.get("paused") or []) == paused, "overload switch", f"paused: {', '.join(health.get('paused') or []) or 'nothing'}")
         check_page(base, args.https)

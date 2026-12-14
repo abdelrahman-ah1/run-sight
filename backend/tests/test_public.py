@@ -31,6 +31,8 @@ BUSY = "x = sum(range(40_000_000))\n"        # slow too, but without the clock, 
 
 
 class Server:
+    TOKEN = "test-metrics-token"        # /api/health/detail and /api/metrics answer only with it
+
     def __init__(self, **env):
         self.folder = tempfile.TemporaryDirectory(prefix="codeviz-public-")
         static = Path(self.folder.name) / "dist"
@@ -40,7 +42,8 @@ class Server:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         full = dict(os.environ, CODEVIZ_PUBLIC="1", CODEVIZ_STATIC=str(static),
-                    CODEVIZ_TOKEN_FILE=str(Path(self.folder.name) / "token"), **env)
+                    CODEVIZ_TOKEN_FILE=str(Path(self.folder.name) / "token"),
+                    CODEVIZ_METRICS_TOKEN=self.TOKEN, **env)
         # The server's log goes to a file: a pipe nobody reads would stop the server once it filled up (one line per run).
         self.log = open(Path(self.folder.name) / "server.log", "w+b")
         self.proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.app:app", "--host", "127.0.0.1", "--port", str(self.port)],
@@ -93,8 +96,14 @@ class Server:
             raw = gzip.decompress(raw)
         return got.get("x-codeviz-cache") == "hit", json.loads(raw)
 
+    def detail(self):
+        """The server's own build, sandbox and cache state: /api/health/detail, which needs the metrics token."""
+        status, _, body = self.request("/api/health/detail", headers={"authorization": f"Bearer {self.TOKEN}"})
+        assert status == 200, (status, body)
+        return json.loads(body)
+
     def cache(self):
-        return json.loads(self.get("/api/health")[2])["cache"]
+        return self.detail()["cache"]
 
     def visitor(self):
         """A new browser's cookie, got the way the page gets it when it opens (/api/health)."""
@@ -115,9 +124,29 @@ class Public(unittest.TestCase):
         self.assertEqual((status, b"Code Visualizer" in body), (200, True))
         self.assertEqual(headers.get("x-frame-options"), "DENY")
         health = json.loads(s.get("/api/health")[2])
-        self.assertEqual((health["public"], health["sandbox"]["active"]), (True, True))
+        self.assertEqual((health["public"], s.detail()["sandbox"]["active"]), (True, True))
         self.assertEqual(s.run("x = 1\n")[1]["status"], "ok")
         self.assertFalse((Path(s.folder.name) / "token").exists())          # no token file in public mode
+
+    def test_health_publishes_nothing_about_the_machine(self):
+        s = self.server()
+        health = json.loads(s.get("/api/health")[2])
+        self.assertEqual(health["status"], "ok")
+        for key in ("python", "max_concurrent_runs", "warm_workers", "sandbox", "cache"):
+            self.assertNotIn(key, health)
+        self.assertEqual(sorted(health["cpp"]), ["available"])       # only what the page enables C++ from
+
+    def test_health_detail_needs_the_metrics_token(self):
+        s = self.server()
+        self.assertEqual(s.request("/api/health/detail")[0], 401)
+        self.assertEqual(s.request("/api/health/detail", headers={"authorization": "Bearer wrong"})[0], 401)
+        detail = s.detail()
+        for key in ("python", "max_concurrent_runs", "warm_workers", "sandbox", "cache"):
+            self.assertIn(key, detail)
+
+    def test_health_detail_does_not_exist_without_a_metrics_token(self):
+        s = self.server(CODEVIZ_METRICS_TOKEN="")
+        self.assertEqual(s.request("/api/health/detail")[0], 404)
 
     def test_other_sites_cannot_use_it(self):
         s = self.server()

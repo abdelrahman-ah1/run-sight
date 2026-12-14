@@ -472,14 +472,37 @@ def cpp_status():
     return out
 
 
-@app.get("/api/health")
-def health(request: Request):
-    """visitor_check: the Turnstile site key when runs need a passed check first; visitor: whether this browser has a
-    valid visitor cookie; paused: languages switched off for now (CODEVIZ_PAUSE_FILE)."""
+def health_body(request: Request) -> dict:
+    """Everything the health endpoints can report: the build, the limits, the sandbox and the cache."""
     return {"status": "ok", "python": sys.version.split()[0], "max_concurrent_runs": MAX_CONCURRENT_RUNS, "cpp": cpp_status(),
             "public": PUBLIC, "sandbox": sandbox.status(), "cache": _cache.status(), "warm_workers": WARM_WORKERS,
             "paused": sorted(PAUSE.now()[0]), "visitor_check": {"turnstile": TURNSTILE_SITE_KEY} if TURNSTILE else None,
             "visitor": getattr(request.state, "visitor", None) is not None}
+
+
+@app.get("/api/health")
+def health(request: Request):
+    """What the page and an uptime check need, and nothing about the machine: visitor_check (the Turnstile site key
+    when runs need a passed check first), visitor (whether this browser has a valid visitor cookie), paused (languages
+    switched off for now, CODEVIZ_PAUSE_FILE), public, and whether C++ works here. The build, the run slots, the
+    sandbox and the cache are at /api/health/detail, which needs the metrics token."""
+    cpp = cpp_status()
+    return {"status": "ok", "public": PUBLIC, "paused": sorted(PAUSE.now()[0]),
+            "visitor_check": {"turnstile": TURNSTILE_SITE_KEY} if TURNSTILE else None,
+            "visitor": getattr(request.state, "visitor", None) is not None,
+            "cpp": {"available": cpp["available"],
+                    **({"unsupported_platform": True} if cpp.get("unsupported_platform") else {})}}
+
+
+@app.get("/api/health/detail")
+def health_detail(request: Request):
+    """The whole health body: python version, run slots, sandbox, cache, warm workers. Like /api/metrics it does not
+    exist unless CODEVIZ_METRICS_TOKEN is set, and then needs "Authorization: Bearer <token>"."""
+    if not METRICS_TOKEN:
+        return fail(404, "not_found", "Not found.")
+    if not hmac.compare_digest((request.headers.get("authorization") or "").encode(), f"Bearer {METRICS_TOKEN}".encode()):
+        return fail(401, "bad_token", "Missing or wrong metrics token.")
+    return health_body(request)
 
 
 def title_of(stem: str) -> str:

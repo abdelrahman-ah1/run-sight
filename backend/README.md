@@ -21,7 +21,8 @@ In a second terminal: `cd frontend`, `npm ci`, `npm run dev`, and open http://12
 
 | Request | Answer |
 |---|---|
-| `GET /api/health` | `{status, python, max_concurrent_runs, cpp: {available, gpp, gdb, gcov}, public, sandbox: {mode, active, tool, nested_namespaces}, cache: {on, entries, bytes, max_bytes, max_hours, hits, misses, waits}, warm_workers, paused, visitor_check, visitor}` |
+| `GET /api/health` | `{status, public, paused, cpp: {available, unsupported_platform?}, visitor_check, visitor}`: what the page and an uptime check need, and nothing about the machine |
+| `GET /api/health/detail` | the full body: `{python, max_concurrent_runs, cpp: {available, gpp, gdb, gcov}, sandbox: {mode, active, tool, nested_namespaces}, cache: {on, entries, bytes, max_bytes, max_hours, hits, misses, waits}, warm_workers}`. Like `/api/metrics`: 404 unless `CODEVIZ_METRICS_TOKEN` is set, then `Authorization: Bearer <token>` |
 | `GET /api/examples` | `{examples: [{id, title, source, stdin}]}`, from `fixtures/`, `frontend/programs/`, `backend/examples/` |
 | `POST /api/trace` with JSON `{source, stdin?, language?, timeout?, max_events?, start_line?}` | the trace, exactly as `trace_capture.capture()` returns it (`codeviz.trace/1.0`) |
 | `POST /api/count` with JSON `{source, stdin?, language?, timeout?, max_lines?}` | one counting run, no recording: `{status, lines, calls, per_line, functions, ms}` (`trace_capture.count()` for Python, `cpp_trace.count_cpp()` for C++ with gcov). Used by the growth estimate, once per input size |
@@ -147,22 +148,23 @@ user's program, and the tools that read it (the compiler, gdb, objdump, gcov, th
 - **no network** (an empty network namespace)
 - **no files but its own run**: read-only system folders (`/usr`, the Python install) and a few `/etc` files the linker
   and compiler read; no home folders, no repository, no token file. Only the run's own folders (and, for a compile, its
-  build folder) are writable, plus an empty private `/tmp`
+  build folder) are writable, plus an empty private `/tmp` capped at 128 MB (`--size`, bubblewrap 0.7 and later;
+  without it tmpfs takes half of physical RAM, which two runs writing hard can fill between them and push into swap)
 - **its own processes only** (pid namespace, new session, all capabilities dropped); everything dies with the run
 - **no namespaces of its own**: with bubblewrap 0.8 or later, `--disable-userns` stops a program from making user
   namespaces, and so the network and mount namespaces that would open more of the kernel to it
 - the existing limits stay: CPU time, memory and file size (rlimits), the time limit, and a kill of the whole run
 
 `CODEVIZ_SANDBOX`: `auto` (default: sandbox when bubblewrap works here), `on` (always; runs are refused with
-503 `sandbox_unavailable` if it stops working), `off`. `/api/health` reports `sandbox: {mode, active, nested_namespaces}`
+503 `sandbox_unavailable` if it stops working), `off`. `/api/health/detail` reports `sandbox: {mode, active, nested_namespaces}`
 (`blocked` when runs cannot make namespaces). A run's environment is a short allowlist (`PATH`, `LANG` and the like), so
 it never sees the server's keys. Install with
 `sudo apt install bubblewrap`. On Ubuntu 24.04 and later, unprivileged user namespaces are restricted by AppArmor; allow
 them with `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` (or run as root, as in a container).
 `backend/tests/test_sandbox.py` checks that a Python and a C++ program cannot connect out, read a file outside the run,
-write outside it, see other processes, make namespaces or read the server's secrets, and that the compiler cannot
-`#include` a secret file. In the Docker image, the container's seccomp profile (`deploy/seccomp.json`) is a second
-wall around the same runs.
+write outside it, see other processes, make namespaces, fill its `/tmp` past the cap or read the server's secrets, and
+that the compiler cannot `#include` a secret file. In the Docker image, the container's seccomp profile
+(`deploy/seccomp.json`) is a second wall around the same runs.
 
 ## Deploying
 

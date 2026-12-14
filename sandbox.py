@@ -5,7 +5,8 @@ gcov, the Python worker). Built on bubblewrap (bwrap), a small setuid-free tool 
 - its own process tree (pid namespace) and no way back to the server's session (new session)
 - a read-only view of the system folders the tools need (/usr, the Python install), and nothing else of the disk: no home
   folders, no repository, no token file, no /etc beyond the few files the dynamic linker and compilers read
-- write access only to the folders of this one run (passed by the caller), plus an empty private /tmp
+- write access only to the folders of this one run (passed by the caller), plus an empty private /tmp capped at
+  SANDBOX_TMP_BYTES (128 MB; without the cap it is half the machine's RAM, which two runs writing hard can fill)
 - no new namespaces of its own (bwrap 0.8 or later): without this a program could make a user namespace, and with it
   a network namespace it administers, which opens kernel code (netfilter and more) that has had exploitable bugs
 
@@ -28,6 +29,11 @@ import sys
 SYSTEM_DIRS = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/opt"]
 # The only files from /etc: the dynamic linker's cache and config, the compiler alternatives (g++ -> g++-13), the time zone.
 ETC_FILES = ["/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/alternatives", "/etc/localtime"]
+
+# The private /tmp inside a run. Without a size it is tmpfs's default, half of physical RAM, and two runs writing hard can
+# fill that between them: the pages are shmem, charged to this container and unreclaimable except by swap. A run needs far
+# less (a single file is already capped at 32 MB by RLIMIT_FSIZE, and the C++ build cache is its own volume).
+SANDBOX_TMP_BYTES = 128 * 1024 * 1024
 
 
 def mode():
@@ -74,12 +80,26 @@ def blocks_namespaces(bwrap):
     return "--disable-userns" in out.stdout + out.stderr
 
 
+@functools.lru_cache(maxsize=2)
+def sizes_tmpfs(bwrap):
+    """Can this bwrap cap the size of a tmpfs (--size, bubblewrap 0.7 and later)? Older versions refuse the whole run
+    with the option, so it is only passed when the help text lists it."""
+    try:
+        out = subprocess.run([bwrap, "--help"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "--size" in out.stdout + out.stderr
+
+
 def command(cmd, writable=(), readable=(), cwd=None):
     """`cmd` wrapped in bwrap. writable: folders this run may change (mounted at the same path, so paths in files and
     environment variables stay valid). readable: extra files or folders it may only read (the worker scripts)."""
     bwrap = bwrap_path()
     args = [bwrap, "--die-with-parent", "--new-session", "--unshare-all", "--cap-drop", "ALL",
-            "--hostname", "codeviz", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", *_system_args()]
+            "--hostname", "codeviz", "--proc", "/proc", "--dev", "/dev"]
+    if sizes_tmpfs(bwrap):
+        args += ["--size", str(SANDBOX_TMP_BYTES)]          # must come right before the --tmpfs it sizes
+    args += ["--tmpfs", "/tmp", *_system_args()]
     if blocks_namespaces(bwrap):
         args[2:2] = ["--unshare-user", "--disable-userns"]      # the second needs the first, even with --unshare-all
     tool = os.path.realpath(str(cmd[0])) if os.path.isabs(str(cmd[0])) else None

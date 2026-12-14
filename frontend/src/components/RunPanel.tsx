@@ -11,8 +11,8 @@ export type Language = 'python' | 'cpp';
 export const LANGUAGE_NAMES: Record<Language, string> = { python: 'Python', cpp: 'C++' };
 export interface ExampleProgram { id: string; title: string; source: string; stdin: string; language?: Language }
 export interface RunInfo { bytes: number; serverMs: number | null; roundTripMs: number }
-type Cpp = { available: boolean; gpp: boolean; gdb: boolean; unsupported_platform?: boolean } | null;
-type Backend = { state: 'checking' } | { state: 'online'; python: string; cpp: Cpp; paused: string[] } | { state: 'offline' };
+type Cpp = { available: boolean; unsupported_platform?: boolean } | null;
+type Backend = { state: 'checking' } | { state: 'online'; cpp: Cpp; paused: string[] } | { state: 'offline' };
 // Python records about 10,000 steps in 0.3 to 2.5 s and sends them compact; C++ steps under gdb cost about 1 ms each, so 2,000 is its most.
 const EVENT_CHOICES = { python: [500, 1000, 2000, 5000, 10000], cpp: [500, 1000, 2000] }, TIMEOUT_CHOICES = [2, 5, 10];
 // What a run uses until the reader picks an Event limit. Python records about 0.04 to 0.5 ms a step, so 2,000 steps cost
@@ -50,11 +50,11 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
     try {
       const health = await fetch('/api/health', { signal: AbortSignal.timeout(3000) });
       if (!health.ok) throw new Error('health');
-      const body = await health.json(), python = String(body.python ?? ''), cpp: Cpp = body.cpp && typeof body.cpp === 'object' ? body.cpp : null;
+      const body = await health.json(), cpp: Cpp = body.cpp && typeof body.cpp === 'object' ? body.cpp : null;
       const server = noteHealth(body);
       const list = await fetch('/api/examples', { signal: AbortSignal.timeout(3000) });
       if (list.ok) setExamples((await list.json()).examples as ExampleProgram[]);
-      setBackend({ state: 'online', python, cpp, paused: server.paused });
+      setBackend({ state: 'online', cpp, paused: server.paused });
     } catch { setBackend({ state: 'offline' }); }
   }, []);
   useEffect(() => { void check(); return () => controller.current?.abort(); }, [check]);
@@ -84,7 +84,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
         return;
       }
       const next = { bytes: text.length, serverMs: serverTime(response.headers.get('server-timing')), roundTripMs: performance.now() - started };
-      setInfo(next); setBackend((b) => (b.state === 'online' ? b : { state: 'online', python: '', cpp: null, paused: [] }));
+      setInfo(next); setBackend((b) => (b.state === 'online' ? b : { state: 'online', cpp: null, paused: [] }));
       onResult(text, next);
     } catch (e) {
       if (id !== runId.current || (e instanceof DOMException && e.name === 'AbortError')) return;
@@ -103,7 +103,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
   return <section className={`panel run-panel${collapsed ? ' collapsed' : ''}`} aria-label="Run your code" data-clarity-mask="true">
     <div className="run-head"><h2>Write code <small>{LANGUAGE_NAMES[language]} · {hosted ? 'runs on the server, in a sandbox' : 'runs on this computer'}</small></h2>
     <span className={`backend-badge ${backend.state}`} role="status" data-testid="backend-state">{backend.state === 'online'
-      ? `${hosted ? 'Server' : 'Backend'} online${backend.python ? ` · Python ${backend.python}` : ''}`
+      ? `${hosted ? 'Server' : 'Backend'} online`
       : backend.state === 'checking' ? `Checking ${hosted ? 'server' : 'backend'}...` : `${hosted ? 'Server' : 'Backend'} offline`}</span></div>
     <div className="run-bar">
       <label className="example-label">Language<select aria-label="Language" value={language} onChange={(e) => { onLanguage(e.target.value as Language); setMessage(''); }}>
@@ -136,7 +136,7 @@ export function RunPanel({ source, stdin, language, onSource, onStdin, onLanguag
     {cppMissing && backend.state === 'online' && backend.cpp?.unsupported_platform && <div className="offline-help" data-testid="cpp-unsupported">
       <b>C++ mode is not available on native Windows.</b> It needs gdb under Linux. Use WSL2 (see WSL_SETUP.md) to record C++. Python mode works here.</div>}
     {cppMissing && backend.state === 'online' && !backend.cpp?.unsupported_platform && <div className="offline-help" data-testid="cpp-missing">
-      <b>C++ tools not found.</b> This backend needs {[!backend.cpp?.gpp && 'g++', !backend.cpp?.gdb && 'gdb'].filter(Boolean).join(' and ')} on its PATH.
+      <b>C++ tools not found.</b> This backend needs g++ and gdb on its PATH.
       On Ubuntu or WSL: <code>sudo apt install g++ gdb</code>, then press Check again.<br/><button type="button" onClick={() => void check()}>Check again</button></div>}
     {paused && !message && <div className="offline-help" data-testid="language-paused"><b>{LANGUAGE_NAMES[language]} runs are paused for a while.</b> The
       server is busy; saved recordings and the examples still open. Try again later.</div>}

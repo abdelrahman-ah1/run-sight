@@ -72,6 +72,13 @@ class Sandboxed(unittest.TestCase):
         self.assertEqual(out.split(), ["refused"] * 3)
         self.assertEqual(sandbox.status()["nested_namespaces"], "blocked")
 
+    @unittest.skipUnless(sandbox.sizes_tmpfs(sandbox.bwrap_path() or "bwrap"), "needs bwrap 0.7 or later for --size")
+    def test_private_tmp_is_capped(self):
+        # tmpfs defaults to half of physical RAM: two runs writing hard would fill it between them and push the container
+        # into swap. The cap keeps one run's scratch space to a fraction of the machine.
+        out = self.python("import os\nst = os.statvfs('/tmp')\nprint(st.f_blocks * st.f_frsize // (1024 * 1024))\n")
+        self.assertLessEqual(int(out.strip().splitlines()[-1]), sandbox.SANDBOX_TMP_BYTES // (1024 * 1024))
+
     def test_programs_never_see_the_servers_secrets(self):
         # A public server keeps its keys in its environment (deploy/env.example); runs get only a short allowlist.
         os.environ["CODEVIZ_TURNSTILE_SECRET"] = "server-secret-4d2c"
