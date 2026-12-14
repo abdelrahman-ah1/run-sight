@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 test('native Windows shows a platform message, not install advice', async ({ page }) => {
   await page.route('**/api/health', async (route) => {
     const r = await route.fetch(); const j = await r.json();
-    await route.fulfill({ response: r, json: { ...j, cpp: { available: false, gpp: false, gdb: false, unsupported_platform: true } } });
+    await route.fulfill({ response: r, json: { ...j, cpp: { available: false, unsupported_platform: true } } });
   });
   await page.goto('/'); await page.getByLabel('Language').selectOption('cpp');
   await expect(page.getByTestId('cpp-unsupported')).toContainText('not available on native Windows');

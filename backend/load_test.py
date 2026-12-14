@@ -16,6 +16,7 @@ are new programs, so they miss the repeat-run cache and the C++ build cache. Sta
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import random
 import sys
 import threading
@@ -106,12 +107,18 @@ def main():
     try:
         with urllib.request.urlopen(base + "/api/health", timeout=10) as r:
             health = json.loads(r.read())
+        detail = {}                                     # the build and the run slots, when this shell has the token
+        token = os.environ.get("CODEVIZ_METRICS_TOKEN", "").strip()
+        if token:
+            ask = urllib.request.Request(base + "/api/health/detail", headers={"authorization": f"Bearer {token}"})
+            with urllib.request.urlopen(ask, timeout=10) as r:
+                detail = json.loads(r.read())
     except (OSError, ValueError) as e:
         sys.exit(f"Cannot reach {base}/api/health: {e}")
     if health.get("visitor_check"):
         sys.exit("This server needs the Turnstile visitor check for every run; load-test a copy without the Turnstile keys.")
-    print(f"Server: {'public' if health.get('public') else 'local'} mode, {health.get('max_concurrent_runs')} runs at once, "
-          f"sandbox {'on' if (health.get('sandbox') or {}).get('active') else 'off'}.")
+    print(f"Server: {'public' if health.get('public') else 'local'} mode, {detail.get('max_concurrent_runs', '?')} runs at once, "
+          f"sandbox {'on' if (detail.get('sandbox') or {}).get('active') else 'off or unknown (set CODEVIZ_METRICS_TOKEN)'}.")
     print(f"Sending {args.rate:g} runs/s for {args.duration:g} s: {args.cpp_share:.0%} C++, {args.repeat_share:.0%} repeats, "
           f"from {args.visitors} visitors, seed {args.seed}...", flush=True)
 

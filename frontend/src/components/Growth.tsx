@@ -41,7 +41,7 @@ export function Growth({ trace, onMeasured }: { trace: Trace; onMeasured?: (repo
   useEffect(() => {
     let live = true;
     fetch('/api/health').then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((h) => { noteHealth(h); if (live) setBackend(language === 'cpp' && !h?.cpp?.gcov ? 'no-cpp' : 'online'); })
+      .then((h) => { noteHealth(h); if (live) setBackend(language === 'cpp' && !h?.cpp?.available ? 'no-cpp' : 'online'); })
       .catch(() => { if (live) setBackend('offline'); });
     return () => { live = false; };
   }, [language]);

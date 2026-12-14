@@ -17,7 +17,7 @@ x-app: &app
     - builds:/tmp/codeviz-builds-10001                # the C++ builds and their precompiled headers (see the volume at the end)
   read_only: true
   tmpfs:
-    - /tmp:size=2g,exec                               # each run's folder, and the C++ builds
+    - /tmp:size=1g,exec                               # each run's folder, the gdb copies and the precompiled header
   # bubblewrap makes each run's sandbox inside the container: seccomp.json is Docker's default list plus the namespace
   # and mount calls it needs; AppArmor's default profile and Docker's masked /proc paths would block it too.
   security_opt:

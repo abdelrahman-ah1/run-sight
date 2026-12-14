@@ -110,7 +110,13 @@ class CountApi(unittest.TestCase):
 
     def test_health_says_whether_cpp_can_be_counted(self):
         client = TestClient(backend.app, base_url="http://127.0.0.1:8000")
-        self.assertIn("gcov", client.get("/api/health").json()["cpp"])
+        self.assertIn("available", client.get("/api/health").json()["cpp"])      # what the page enables C++ from
+        old, backend.METRICS_TOKEN = backend.METRICS_TOKEN, "test-token"        # the tools themselves: /api/health/detail
+        try:
+            detail = client.get("/api/health/detail", headers={"authorization": "Bearer test-token"}).json()
+        finally:
+            backend.METRICS_TOKEN = old
+        self.assertIn("gcov", detail["cpp"])
 
 
 if __name__ == "__main__":

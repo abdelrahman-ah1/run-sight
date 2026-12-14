@@ -178,7 +178,7 @@ class PublicOps(unittest.TestCase):
         self.assertEqual(run(cpp)[0], 200)
 
     def test_metrics_need_their_token(self):
-        self.assertEqual(self.server().get("/api/metrics")[0], 404)   # no token set: no endpoint
+        self.assertEqual(self.server(CODEVIZ_METRICS_TOKEN="").get("/api/metrics")[0], 404)   # no token: no endpoint
         s = self.server(CODEVIZ_METRICS_TOKEN="metrics-token-for-tests", CODEVIZ_MAX_RUNS="1", CODEVIZ_QUEUE_SECONDS="0")
         self.assertEqual(s.get("/api/metrics")[0], 401)
         self.assertEqual(s.request("/api/metrics", headers={"authorization": "Bearer wrong"})[0], 401)
