@@ -14,6 +14,7 @@ import { Watch } from './Watch';
 import { Diagnostics } from './Diagnostics';
 import { WhatChanged } from './WhatChanged';
 import { Predict, initialPredict } from './Predict';
+import { Ask } from './Ask';
 import type { PredictState } from './Predict';
 import { Info } from './Info';
 import { CallTree } from './CallTree';
@@ -24,10 +25,10 @@ import { describeStep } from '../changes';
 import { SHORTCUTS, shortcutFor, trackFocusSource } from '../shortcuts';
 import { stepBackOver, stepOut, stepOver } from '../stepping';
 import { buildLineIndex, stopIndexes, unreachedLines } from '../breakpoints';
-type TabId = 'heap' | 'stack' | 'calls' | 'cost' | 'watch' | 'predict' | 'findings';
+type TabId = 'heap' | 'stack' | 'calls' | 'cost' | 'watch' | 'predict' | 'ask' | 'findings';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'heap', label: 'Heap' }, { id: 'stack', label: 'Call stack' }, { id: 'calls', label: 'Call tree' }, { id: 'cost', label: 'Cost' },
-  { id: 'watch', label: 'Watch' }, { id: 'predict', label: 'Predict' },
+  { id: 'watch', label: 'Watch' }, { id: 'predict', label: 'Predict' }, { id: 'ask', label: 'Ask' },
   { id: 'findings', label: 'Findings' }
 ];
 interface Props {
@@ -189,6 +190,7 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
             {/* Kept mounted while another tab is open, so the score survives switching tabs. */}
             {event && <div hidden={shown !== 'predict'}><Predict events={trace.events} index={p.index} lines={lines} nullWord={nullWord}
               onReveal={() => p.seek(p.index + 1)} state={predict} setState={setPredict}/></div>}
+            {shown === 'ask' && <Ask trace={trace} index={p.index} onSeek={p.seek}/>}
             {shown === 'findings' && (trace.diagnostics?.length ? <Diagnostics items={trace.diagnostics} lines={lines} stepAtLine={stepAtLine} onSeek={p.seek}/>
               : <p className="hint">No findings for this recording.</p>)}
           </div>}
