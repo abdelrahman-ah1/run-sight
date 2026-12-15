@@ -90,6 +90,63 @@ class Containers(unittest.TestCase):
         self.assertEqual(classes["unordered_set"], "n")
 
 
+class Algorithms(unittest.TestCase):
+    def test_a_binary_search_inside_a_loop_is_n_log_n(self):
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  std::vector<int> v(n);\n"
+                              "  for (int i = 0; i < n; i++) std::lower_bound(v.begin(), v.end(), i);",
+                              includes=("cstdio", "vector", "algorithm")))
+        self.assertTrue(got["known"], got)
+        self.assertEqual(got["class"], "n log n")
+        self.assertIn("lower_bound(), the STL algorithm",
+                      next(row for row in got["lines"] if row["line"] == 8)["why"])
+
+    def test_a_linear_scan_inside_a_loop_is_quadratic(self):
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  std::vector<int> v(n);\n"
+                              "  for (int i = 0; i < n; i++) std::find(v.begin(), v.end(), i);",
+                              includes=("cstdio", "vector", "algorithm")))
+        self.assertTrue(got["known"], got)
+        self.assertEqual(got["class"], "n²")
+        self.assertIn("find(), the STL algorithm",
+                      next(row for row in got["lines"] if row["line"] == 8)["why"])
+
+    def test_a_map_lookup_is_logarithmic_while_a_list_scan_is_linear(self):
+        classes = {}
+        cases = (("map", ("cstdio", "map"), "std::map<int, int> m;", "m.find(i);"),
+                 ("list", ("cstdio", "list", "algorithm"), "std::list<int> xs;",
+                  "std::find(xs.begin(), xs.end(), i);"))
+        for name, includes, decl, call in cases:
+            got = analyze(program(f"  int n;\n  scanf(\"%d\", &n);\n  {decl}\n"
+                                  f"  for (int i = 0; i < n; i++) {call}", includes=includes))
+            self.assertTrue(got["known"], got)
+            classes[name] = got["class"]
+        self.assertEqual(classes["map"], "n log n")
+        self.assertEqual(classes["list"], "n²")
+
+    def test_a_priority_queue_push_inside_a_loop_is_n_log_n(self):
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  std::priority_queue<int> pq;\n"
+                              "  for (int i = 0; i < n; i++) pq.push(i);", includes=("cstdio", "queue")))
+        self.assertTrue(got["known"], got)
+        self.assertEqual(got["class"], "n log n")
+        self.assertIn("push() on a priority_queue",
+                      next(row for row in got["lines"] if row["line"] == 7)["why"])
+
+    def test_a_known_container_with_an_unknown_method_is_refused(self):
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  std::set<int> s;\n"
+                              "  for (int i = 0; i < n; i++) s.mystery(i);", includes=("cstdio", "set")))
+        self.assertFalse(got["known"])
+        self.assertEqual(got["refused"]["line"], 7)
+        self.assertIn("not in the table for a set", got["refused"]["reason"])
+
+    def test_an_unknown_stl_algorithm_is_refused(self):
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  std::vector<int> v(n);\n"
+                              "  for (int i = 0; i < n; i++) std::mystery(v.begin(), v.end());",
+                              includes=("cstdio", "vector", "algorithm")))
+        self.assertFalse(got["known"])
+        self.assertEqual(got["refused"]["line"], 8)
+        self.assertIn("mystery()", got["refused"]["reason"])
+        self.assertIn("not in the table", got["refused"]["reason"])
+
+
 class Refusals(unittest.TestCase):
     def test_an_unknown_call_is_refused_at_its_line_rather_than_guessed(self):
         got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n"

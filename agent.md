@@ -24,7 +24,7 @@ Build an interactive web app that accepts unmodified Python and C++ source and h
 
 ## Decisions to preserve
 
-- Run locally on the owner's laptop for now. Hosting is a separate future decision.
+- The app runs locally on the owner's laptop and is live at https://runsight.tech. Hosting is decided (`plan.md` §8, `deploy/`). Do not change the hosting setup or the public security boundary without asking.
 - Python and C++ are the first target languages. Java comes later.
 - Build structure support in this order: linked lists, arrays, graphs, trees.
 - Accept pasted code and offer built-in examples. Do not require a special language or user annotations.
@@ -41,9 +41,9 @@ Build an interactive web app that accepts unmodified Python and C++ source and h
 
 ```text
 React interface
-  | source code, once the local backend milestone is reached
+  | source code
   v
-Python + FastAPI local orchestration
+Python + FastAPI backend (local on 127.0.0.1; public at runsight.tech)
   |-- Python tracer: sys.settrace
   `-- C++ tracer: g++ with debug information, then gdb
           |
@@ -54,7 +54,7 @@ Canonical, versioned trace JSON
 Browser replay engine -> visualization and playback controls
 ```
 
-Before the backend milestone, the interface loads saved trace files directly.
+The interface can also load saved trace files directly.
 
 ### Boundaries
 
@@ -140,7 +140,7 @@ Add graphs before trees. Test identity, cycles, disconnected nodes and position 
 
 ### M7: graduation and release (done)
 
-Done Dec 1, 2026. The README's design summary and `docs/ARCHITECTURE.md` explain the design; `docs/DEMO.md` gives demos that CI performs (`frontend/tests/demo.spec.ts`, `make_examples.py --check`); `docs/EVALUATION.md` (rerun with `evaluate.py`) is the evaluation. The owner chose a technical evaluation in place of a learner study, so no study with learners was run; do not describe the evaluation as measuring learning. Keep these documents current when behaviour changes: a changed demo needs its test changed, and changed performance claims need new measurements. Hosting remains an unresolved decision; release readiness is a separate gate. Java is later work.
+Done Dec 1, 2026. The README's design summary and `docs/ARCHITECTURE.md` explain the design; `docs/DEMO.md` gives demos that CI performs (`frontend/tests/demo.spec.ts`, `make_examples.py --check`); `docs/EVALUATION.md` (rerun with `evaluate.py`) is the evaluation. The owner chose a technical evaluation in place of a learner study, so no study with learners was run; do not describe the evaluation as measuring learning. Keep these documents current when behaviour changes: a changed demo needs its test changed, and changed performance claims need new measurements. Hosting is decided: the app is live at https://runsight.tech (`plan.md` §8). Release readiness is a separate gate. Java is later work.
 
 ## Coding and testing workflow
 
@@ -168,8 +168,8 @@ Do not regenerate the baseline fixtures or rewrite expected states to make a fai
 
 ## Execution safety and scope
 
-- The existing tracer is a local prototype for trusted programs, not a secure sandbox. A subprocess, isolated Python flag, temporary directory and resource limits do not make arbitrary code safe.
-- Do not expose program execution on the public internet, accept strangers' code or bind a new runner to all network interfaces by default.
+- Local runs are for trusted programs, not a secure sandbox. A subprocess, isolated Python flag, temporary directory and resource limits do not make arbitrary code safe.
+- The public site at https://runsight.tech is the approved place for public runs; it adds the sandbox (`backend/sandbox.py`), a Turnstile visitor check, per-visitor limits and a repeat-run cache (`deploy/`). Do not add another public execution path, accept strangers' code on a new endpoint, or bind a new runner to all network interfaces by default.
 - Keep time, output, event, object and stack limits. Do not remove them to hide a failure. Preserve partial traces and their failure status.
 - Run only inspected, trusted test programs. Traced code can still read files, access the network and cause side effects.
 - Replay does not undo file writes, network calls or other effects from the original execution.

@@ -78,14 +78,15 @@ class PublicOps(unittest.TestCase):
         self.assertNotIn("challenges.cloudflare.com", csp)
         self.assertEqual(headers["strict-transport-security"], "max-age=15552000")
         self.assertEqual(headers["cross-origin-opener-policy"], "same-origin")
-        self.assertIn("; Secure", s.get("/api/health")[1]["set-cookie"])
+        self.assertIn("; Secure", s.request("/api/trace", {"source": "x = 1\n", "timeout": 5})[1]["set-cookie"])
 
     def test_an_expired_visitor_cookie_is_replaced(self):
         s = self.server(CODEVIZ_VISITOR_DAYS="0.00002")            # under 2 seconds
         mine = s.visitor()
-        self.assertNotIn("set-cookie", s.request("/api/health", headers={"cookie": mine})[1])
+        run = {"source": "x = 1\n", "timeout": 5}
+        self.assertNotIn("set-cookie", s.request("/api/trace", run, {"cookie": mine})[1])
         time.sleep(2)
-        self.assertIn("set-cookie", s.request("/api/health", headers={"cookie": mine})[1])
+        self.assertIn("set-cookie", s.request("/api/trace", run, {"cookie": mine})[1])
 
     def test_the_address_header_counts_only_from_a_trusted_proxy(self):
         # One run at a time per address: a second address may run while the first is busy, the same address may not.

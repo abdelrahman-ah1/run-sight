@@ -15,7 +15,7 @@ flowchart LR
         PB --> S["structures.ts + graphlayout.ts<br/>scene for this step"]
         S --> V["Replay.tsx and components<br/>source, diagram, panels"]
     end
-    P --> B["backend/app.py<br/>FastAPI on 127.0.0.1"]
+    P --> B["backend/app.py<br/>FastAPI backend"]
     B -->|python| PY["trace_capture.py, worker.py<br/>sys.settrace"]
     B -->|cpp| CC["cpp_trace.py: g++, then gdb with cpp_gdb_worker.py<br/>plus a separate sanitizer run"]
     PY --> T[("trace JSON<br/>codeviz.trace/1.0")]
@@ -108,15 +108,16 @@ versions. Two corrections keep the recorded steps the same with g++ 11 to 14 (ch
 Structs the C library keeps to itself (`_IO_FILE` behind `FILE*`, types defined only in its debug symbols) are drawn
 as closed boxes, so a program looks the same whether or not those symbols are installed.
 
-## 5. The local backend: `backend/app.py`
+## 5. The backend: `backend/app.py`
 
 A thin FastAPI app. It receives source code, runs the right tracer once, and returns the trace. It does no layout and
 keeps no state between requests.
 
-- **It answers only this machine.** It is started on `127.0.0.1`; every request must be addressed to localhost, name an
+- **Local mode answers only this machine.** It is started on `127.0.0.1`; every request must be addressed to localhost, name an
   allowed page when it names one (the `Origin` header), and carry a per-session token. The token is random, written at startup to a file only
   your user can read, and added by the Vite proxy; a web page cannot read that file. This is defence against other
   web pages posting code to your computer, not a sandbox.
+- **Public mode** (`https://runsight.tech`) runs the same app in Docker behind Caddy and a Cloudflare Tunnel (`deploy/`). Requests pass a Turnstile visitor check, runs go through the sandbox, and per-visitor limits and a repeat-run cache bound the load; `deploy/README.md` and `docs/LAUNCH_PLAN.md` describe the setup.
 - **Bounded work.** Source is capped at 64 KiB and stdin at 8 KiB; time and event limits are validated; at most two
   runs happen at once and a third gets HTTP 429 immediately instead of queueing.
 - **Failures are recordings.** Tracer statuses come back as HTTP 200 with the status inside the trace. HTTP errors are
@@ -134,13 +135,15 @@ keeps no state between requests.
   as a `--coverage` build run natively and read with the matching `gcov`. Only totals per line and per function come
   back. This is the one feature that runs a program many times on purpose, once per input size, which the interface
   says next to the button.
-- **Reading the complexity from the code** (`POST /api/complexity`, `backend/complexity.py`). The other half of the
+- **Reading the complexity from the code** (`POST /api/complexity`, `backend/complexity.py` and `backend/cpp_complexity.py`). The other half of the
   growth estimate, and the only part that runs nothing: the syntax tree gives each loop's bound in terms of the input
   size, nesting multiplies, a recursive call contributes the depth its argument walks (`n-1` linear, `n/2` log, two
   calls exponential, a call inside a loop over the size factorial), and every statement gets the class of the lines it
   is made of. A bound it cannot express in terms of the size (a loop that runs until a stack is empty, recursion that
   does not move towards its base case) refuses the whole answer with the line, because a wrong class teaches the wrong
-  thing. Python only for now; C++ answers that it cannot tell.
+  thing. Python is read by `backend/complexity.py`. C++ is read by `backend/cpp_complexity.py`: loops, nesting, input
+  size from `cin`, `scanf` or `argv`, and typed STL calls charged from `backend/costs.py`. C++ recursion and calls to
+  functions of the program itself are refused with the line.
 
 ## 6. The viewer: `frontend/src`
 
@@ -219,11 +222,13 @@ text, never as markup. Sharing a session shares its code, values and output; the
 
 ## 7. The safety model
 
-Local use, trusted programs only. Traced code runs as your user and can read your files and use the network. The
-separate process, resource limits, temporary folder, process-group kill and the C++ scanner contain honest mistakes
-(endless loops, huge output, crashes, runaway memory); they do not contain a hostile program. That is why the backend
-binds to `127.0.0.1`, checks host, origin and token, and why hosting for other people is an open decision (`plan.md`
-section 8) rather than a configuration flag.
+Traced code is untrusted input. Locally, programs are trusted and the backend binds to `127.0.0.1`, checks host, origin
+and token, and uses a separate process, resource limits, temporary folder, process-group kill and the C++ scanner. The
+public site at `https://runsight.tech` adds the deployment boundary: the app runs in a read-only container with a tight
+seccomp profile, each run is wrapped by the sandbox (`backend/sandbox.py`, bubblewrap, no nested namespaces), and runs
+need a Turnstile visitor check, per-visitor limits and the repeat-run cache. These contain honest mistakes (endless
+loops, huge output, crashes, runaway memory) and raise the cost of abuse; they are not a proof against a hostile
+program. `deploy/README.md` and `docs/LAUNCH_PLAN.md` describe the boundary.
 
 ## 8. Performance, as measured
 

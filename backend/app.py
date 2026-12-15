@@ -77,6 +77,9 @@ RUNS_PER_ADDRESS_MINUTE = int(os.environ.get("CODEVIZ_RUNS_PER_ADDRESS_MINUTE") 
 # one address share their visitors only if they are given the same CODEVIZ_SECRET.
 VISITOR_SECRET = os.environ.get("CODEVIZ_SECRET", "").encode() or secrets.token_bytes(32)
 VISITOR_COOKIE = "codeviz_visitor"
+# Public only: the paths that run a program. Without Turnstile, the visitor cookie is given on one of these, not when
+# the browser only reads a page or calls /api/health.
+VISITOR_RUN_PATHS = ("/api/trace", "/api/count")
 STATIC_DIR = Path(os.environ.get("CODEVIZ_STATIC") or ROOT / "frontend" / "dist")
 # Memory for the repeat-run cache (backend/run_cache.py), in MB. On by default in public mode only: a local program may
 # read your own files, which can change between two runs of the same source.
@@ -288,7 +291,9 @@ class Guard:
             refused = refusal(request)
             if refused is not None:
                 return await refused(scope, receive, send)
-            if PUBLIC and scope["path"].startswith("/api/"):
+            # Without Turnstile, only a run request gives a visitor cookie. With Turnstile on, /api/visitor gives it
+            # after a passed check; the other paths only read an existing cookie.
+            if PUBLIC and scope["path"].startswith("/api/") and (TURNSTILE or scope["path"] in VISITOR_RUN_PATHS):
                 send = with_visitor(request, send)
         await self.app(scope, receive, send)
 
@@ -382,9 +387,9 @@ def with_visitor(request: Request, send):
     """Public mode: name the browser behind this request, so visitors who share one network address are limited one by
     one. A valid cookie names the visitor. Without one (a first visit, an old or forged cookie, or a client that drops
     cookies) a new anonymous id is made and set on the answer; such a client is a new visitor each time, so it is the
-    per-address limits that bound it. The page asks /api/health when it opens, so a browser has its cookie before
-    its first run. With Turnstile on, only a passed check gives a cookie (/api/visitor), and runs without one are
-    refused (admit)."""
+    per-address limits that bound it. Without Turnstile, Guard calls this only on run requests (/api/trace,
+    /api/count), so the cookie is given on the first run and not when the browser only reads a page. With Turnstile
+    on, only a passed check gives a cookie (/api/visitor), and runs without one are refused (admit)."""
     ident = visitor_from(request.cookies.get(VISITOR_COOKIE))
     request.state.visitor = ident
     if ident is not None or TURNSTILE:

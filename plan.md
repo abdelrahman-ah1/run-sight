@@ -7,6 +7,7 @@ An interactive web platform that takes unmodified source code (Python, C++) and 
 - Status: Milestones 1 to 7 done (tracer pack, replay interface, structures view, offline export, local backend/editor, C++ via g++ + gdb, graphs and stable layout, design docs + reproducible demos + technical evaluation; all on `main`). Next: M8 is gated (§6)
 - Updated Nov 24, 2026: M2, M3, M3.5 and M4 marked done after laptop testing.
 - Revised Nov 24, 2026: applied the 9-point review (repo visibility, TypeScript, trace contract reference, softened performance claims, milestone acceptance criteria, updated open questions)
+- Updated Dec 15, 2026: the app is live at https://runsight.tech; §3, §4, §8 and §9 describe the public deployment
 
 ---
 
@@ -17,7 +18,7 @@ This one project serves four purposes, in order of arrival:
 1. **Course project** — strong, demonstrable systems work.
 2. **Portfolio piece** — a polished repo with a README that explains the design.
 3. **Graduation project** — the final milestone (MSA CS405/CS406 track: proposal, prototype, evaluation, thesis).
-4. **Product** — usable by other students and teachers once hosted.
+4. **Product** — usable by other students and teachers on the hosted site at runsight.tech.
 
 ## 2. Audience
 
@@ -40,7 +41,7 @@ Python Tutor proves the demand; its weaknesses are display, UX, and long program
 | Language of the UI | English |
 | Frontend | React + TypeScript (no PHP, no plain JS) |
 | Backend | Python + FastAPI (see §5) |
-| Running mode | Local on laptop for now; hosting is an open decision (§8) |
+| Running mode | Local on laptop, and public at https://runsight.tech (§8) |
 | Tools | Free and open source only |
 | Repo | Public (decided Nov 23, 2026) |
 
@@ -50,7 +51,7 @@ The core idea: **trace once, replay locally.** The backend runs the program once
 
 ```mermaid
 flowchart LR
-    A[React + TypeScript app<br/>editor + controls] -->|source code| B[FastAPI backend<br/>local server]
+    A[React + TypeScript app<br/>editor + controls] -->|source code| B[FastAPI backend<br/>local server or runsight.tech]
     B -->|python| C[Python tracer<br/>sys.settrace]
     B -->|g++ then gdb| D[C++ tracer<br/>compile with -g, trace via gdb]
     C --> E[Canonical trace JSON]
@@ -62,7 +63,7 @@ flowchart LR
 ### Components
 
 1. **React + TypeScript app** — code editor (paste or pick an example), playback controls (step back/forward, speed, breakpoints), variable watch panel, and the canvas where structures are drawn. Desktop-first layout, responsive for phones, dark mode built in.
-2. **FastAPI backend** — a small local server. It receives source code, starts the right tracer in a subprocess, and returns the trace JSON. It does no visualization itself.
+2. **FastAPI backend** — a small server, local on the owner's laptop and public at runsight.tech. It receives source code, starts the right tracer in a subprocess, and returns the trace JSON. It does no visualization itself.
 3. **Python tracer** — runs the program under Python's tracing hooks and records every step: line, call stack, locals, heap objects. (Milestone 1 proved this works.)
 4. **C++ tracer** — compiles the pasted code with `g++ -g` (debug info), then drives `gdb` to record the same kind of trace: lines, variables, pointers, heap. Compile typically adds a second or so for small programs.
 5. **Canonical trace JSON** — one format for both languages, specified in **`TRACE_FORMAT.md`** in the repo. Every tracer emits it; the frontend only understands it. This is the contract that keeps the system decoupled. Read `TRACE_FORMAT.md` before touching capture, parsing, or replay; it is the source of truth for event timing, statuses, identity, and output semantics.
@@ -99,7 +100,7 @@ Estimates are at ~2 hours/day and are planning estimates, not commitments. Each 
   - Done means: known fixture states render correctly (before-line timing, recursion, aliases, cycles); first/last-step boundaries, single-event and empty traces don't crash; backward stepping restores the recorded state and output without re-running code; play/pause and speed changes never skip the final state or stack up timers; malformed or partial traces get clear errors.
 - [x] **M3 — Structures, animation, dark mode** *(done)*: linked list and array rendering first, smooth transitions between steps, clean minimal UI with dark mode.
   - Done means: empty and single-node structures, aliases, cycles, insertion and mutation all render correctly at desktop and phone sizes in both themes, with object positions stable across steps.
-- [x] **M3.5 — Share: export session** *(after M3)*: export a session (code + trace) as a single file anyone can open and replay in their browser, no server needed. A real share link comes later, once hosting is decided (§8).
+- [x] **M3.5 — Share: export session** *(after M3)*: export a session (code + trace) as a single file anyone can open and replay in their browser, no server needed. A real share link is still later work; the site is now live at runsight.tech (§8).
   - Done means: an exported file opens offline with everything needed for replay, and contains only the session's code, captured values, and output.
 - [x] **M4 — Local backend, editor, breakpoints, watch** *(~3 weeks)*: FastAPI server, paste-your-code editor, built-in examples, breakpoints, variable watch.
   - Done means: paste code → trace → replay works end to end; breakpoints and watch operate on recorded events; file-based replay still works; API and failure paths are tested.
@@ -124,9 +125,11 @@ Estimates are at ~2 hours/day and are planning estimates, not commitments. Each 
 ## 8. Open questions
 
 - **Advisor question** *(still pending, deferred Nov 23, 2026)*: whether a project started now can be extended into the graduation project. Follow up before the CS405 proposal.
-- **Hosting** *(undecided)*: when and where, once local-only is outgrown. It enables the real share link (M3.5) and the product goal (§1), so it needs a decisions-log entry once made.
+- **Hosting** *(decided Dec 2026)*: the app is live at https://runsight.tech on an Azure VM behind a Cloudflare Tunnel, with Docker, the bubblewrap sandbox, a Turnstile visitor check, rate limits, a repeat-run cache and monitoring. `deploy/` holds the setup; `docs/NEXT_STEPS.md` and `docs/LAUNCH_PLAN.md` have the details.
 
-Resolved since the last revision: the C++ backend question — answered in §5 (Python + FastAPI backend; C++ goes into the gdb tracer, not the web layer).
+The real share link (M3.5) is still open work.
+
+Resolved since the last revision: the C++ backend question — answered in §5 (Python + FastAPI backend; C++ goes into the gdb tracer, not the web layer); the hosting question — answered Dec 2026 (see above).
 
 ## 9. Decisions log
 
@@ -145,3 +148,4 @@ Resolved since the last revision: the C++ backend question — answered in §5 (
 | Nov 25, 2026 | M5 and M6 pushed and marked done; M6 stability is hysteresis (not a freeze) and graphs are drawn only for unshared same-type neighbour lists, see docs/WALKTHROUGH_M6.md and docs/TEST_REPORT_M6.md; next up is M7 |
 | Dec 1, 2026 | Working style (§7): changes go through branches and pull requests with CI, not web uploads to `main`. Milestone reports and walkthroughs moved to `docs/` |
 | Dec 1, 2026 | M7 marked done. Its evaluation is a technical one (correctness against hand-written expectations, the same C++ steps across g++ 11 to 14, every limit, recording and replay cost; `docs/EVALUATION.md`) in place of a learner study, chosen by the owner; no study with learners was run, so learning effect is not measured. Design in `docs/ARCHITECTURE.md`, demos in `docs/DEMO.md`, both checked in CI. Next: M8 (gated) |
+| Dec 4, 2026 | Public deployment: live at https://runsight.tech (Azure VM, Cloudflare Tunnel, Docker, bubblewrap sandbox, Turnstile visitor check, rate limits, monitoring). `deploy/`, `docs/LAUNCH_PLAN.md`, `docs/NEXT_STEPS.md` |
