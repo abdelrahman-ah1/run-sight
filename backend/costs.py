@@ -8,9 +8,8 @@ inside the same loop is charged n log n.
 An operation that is not in the table is not guessed at. The reader refuses the program and names the call it did not
 know, because a made-up class teaches the wrong thing.
 
-The STL half is listed and NOT applied yet: the complexity endpoint still refuses C++ source outright (it has no C++
-reader to hang a line cost on), so those rows are the specification for that reader, not behaviour. coverage() says so
-per row.
+The STL half is applied by the C++ reader (`backend/cpp_complexity.py`): it charges a call whose container type is
+written in the code from `STL_MEMBER` and `STL_ALGO`, which match the rows below. An unknown call is still refused.
 """
 
 CONSTANT, LOG, LINEAR, NLOGN, QUADRATIC = 'constant', 'log n', 'n', 'n log n', 'n²'
@@ -136,8 +135,8 @@ PYTHON_MEMBERSHIP = {
     'deque': (LINEAR, 'scanning for the value'),
 }
 
-# The STL, listed for the reader that does not exist yet: containers first, then algorithms, then the operations that
-# are logarithmic on a balanced tree and constant on a hash table.
+# The STL: containers first, then algorithms, then the operations that are logarithmic on a balanced tree and constant
+# on a hash table. The C++ reader applies them through STL_MEMBER and STL_ALGO below.
 STL_CONTAINERS = {
     'std::set / std::map insert, erase, find, count': (LOG, 'a red-black tree: log n to reach a node'),
     'std::multiset / std::multimap the same': (LOG, 'a red-black tree: log n to reach a node'),
@@ -175,7 +174,7 @@ UNKNOWN_POLICY = ('a call the table does not know is not charged a guess: the re
 
 
 def coverage() -> list[dict]:
-    """Every row of the table, with where it takes effect today. Used to show the table before it ships."""
+    """Every row of the table: its family, cost and note."""
     rows: list[dict] = []
     for name, (cost, note) in PYTHON_BUILTINS.items():
         rows.append({'operation': f'{name}()', 'cost': cost, 'note': note, 'family': 'Python builtin', 'applied': True})
@@ -189,9 +188,9 @@ def coverage() -> list[dict]:
     for kind, (cost, note) in PYTHON_MEMBERSHIP.items():
         rows.append({'operation': f'v in <{kind}>', 'cost': cost, 'note': note, 'family': 'Python membership', 'applied': True})
     for name, (cost, note) in STL_CONTAINERS.items():
-        rows.append({'operation': name, 'cost': cost, 'note': note, 'family': 'STL container', 'applied': False})
+        rows.append({'operation': name, 'cost': cost, 'note': note, 'family': 'STL container', 'applied': True})
     for name, (cost, note) in STL_ALGORITHMS.items():
-        rows.append({'operation': name, 'cost': cost, 'note': note, 'family': 'STL algorithm', 'applied': False})
+        rows.append({'operation': name, 'cost': cost, 'note': note, 'family': 'STL algorithm', 'applied': True})
     return rows
 
 

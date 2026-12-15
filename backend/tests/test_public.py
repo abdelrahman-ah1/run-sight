@@ -107,8 +107,10 @@ class Server:
         return self.detail()["cache"]
 
     def visitor(self):
-        """A new browser's cookie, got the way the page gets it when it opens (/api/health)."""
-        return self.get("/api/health")[1]["set-cookie"].split(";")[0]
+        """A new browser's cookie, got the way the page gets it: on a run."""
+        status, headers, body = self.request("/api/trace", {"source": "x = 1\n", "timeout": 5})
+        assert status == 200, (status, body)
+        return headers["set-cookie"].split(";")[0]
 
 
 @unittest.skipUnless(HAVE_SERVER and (sandbox.works() or sandbox.mode() == "on"), "needs uvicorn and a working sandbox")
@@ -155,7 +157,7 @@ class Public(unittest.TestCase):
         self.assertEqual(s.run("x = 1\n", origin=f"http://127.0.0.1:{s.port}")[0], 200)   # its own page
 
     def test_one_visitor_gets_a_limited_number_of_runs(self):
-        s = self.server(CODEVIZ_RUNS_PER_CLIENT="1", CODEVIZ_RUNS_PER_MINUTE="3")
+        s = self.server(CODEVIZ_RUNS_PER_CLIENT="1", CODEVIZ_RUNS_PER_MINUTE="4")
         me = s.visitor()
         slow = threading.Thread(target=s.run, args=(SLOW,), kwargs={"cookie": me})
         slow.start()
@@ -169,7 +171,7 @@ class Public(unittest.TestCase):
 
     def test_visitors_sharing_an_address_are_limited_one_by_one(self):
         # A class behind one campus address: each browser has its own limits, not one set for the whole room.
-        s = self.server(CODEVIZ_RUNS_PER_CLIENT="1", CODEVIZ_RUNS_PER_MINUTE="2")
+        s = self.server(CODEVIZ_RUNS_PER_CLIENT="1", CODEVIZ_RUNS_PER_MINUTE="3")
         first, second = s.visitor(), s.visitor()
         self.assertNotEqual(first, second)
         slow = threading.Thread(target=s.run, args=(SLOW,), kwargs={"cookie": first})
@@ -199,15 +201,20 @@ class Public(unittest.TestCase):
 
     def test_the_visitor_cookie(self):
         s = self.server()
-        cookie = s.get("/api/health")[1]["set-cookie"]
+        run = {"source": "x = 1\n", "timeout": 5}
+        self.assertNotIn("set-cookie", s.get("/api/health")[1])                 # reading the page does not set it
+        self.assertNotIn("set-cookie", s.request("/api/complexity", {"source": "x = 1\n"})[1])   # nor reading the code
+        status, headers, _ = s.request("/api/trace", run)                      # the first run does
+        self.assertEqual(status, 200)
+        cookie = headers["set-cookie"]
         self.assertRegex(cookie, r"^codeviz_visitor=[\w-]+\.[0-9a-f]+\.[\w-]+; Path=/api; Max-Age=31536000; HttpOnly; SameSite=Lax$")
         mine = cookie.split(";")[0]
-        self.assertNotIn("set-cookie", s.request("/api/health", headers={"cookie": mine})[1])   # a valid one is kept
+        self.assertNotIn("set-cookie", s.request("/api/trace", run, {"cookie": mine})[1])   # a valid one is kept
         ident = mine.split("=", 1)[1].split(".")[0]
-        forged = s.request("/api/health", headers={"cookie": f"codeviz_visitor={ident}.AAAAAAAA"})[1]
-        self.assertIn("set-cookie", forged)                                                      # a wrong signature: a new id
+        forged = s.request("/api/trace", run, {"cookie": f"codeviz_visitor={ident}.AAAAAAAA"})[1]
+        self.assertIn("set-cookie", forged)                                                # a wrong signature: a new id
         self.assertNotIn(ident, forged["set-cookie"])
-        self.assertNotIn("set-cookie", s.get("/")[1])                                            # only /api answers carry it
+        self.assertNotIn("set-cookie", s.get("/")[1])                                        # page answers never carry it
 
     def test_a_busy_server_queues_runs_briefly(self):
         s = self.server(CODEVIZ_MAX_RUNS="1", CODEVIZ_QUEUE_SECONDS="10")

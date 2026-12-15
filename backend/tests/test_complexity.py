@@ -281,6 +281,28 @@ print(add_all([1, 2], 3))
         self.assertEqual(r['refused']['line'], 3)
         self.assertIn('does not say what', r['refused']['reason'])
 
+    def test_a_list_insert_inside_a_loop_shifts_the_items(self):
+        r = analyze("""n = int(input())
+data = list(range(n))
+for i in range(n):
+    data.insert(0, i)
+print(len(data))
+""")
+        self.assertTrue(r['known'], r)
+        self.assertEqual(r['class'], 'n²')
+        self.assertIn('insert() on a list', next(l for l in r['lines'] if l['line'] == 4)['why'])
+
+    def test_a_list_append_inside_a_loop_cost_just_the_loop(self):
+        r = analyze("""n = int(input())
+data = []
+for i in range(n):
+    data.append(i)
+print(len(data))
+""")
+        self.assertTrue(r['known'], r)
+        self.assertEqual(r['class'], 'n')
+        self.assertIn('append() on a list', next(l for l in r['lines'] if l['line'] == 4)['why'])
+
     def test_a_call_inside_a_statement_is_charged_its_own_cost(self):
         r = analyze("""n = int(input())
 data = list(range(n))

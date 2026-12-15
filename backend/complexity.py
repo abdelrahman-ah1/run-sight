@@ -295,13 +295,13 @@ class Reader:
             kind = self.kind_of(func.value)
             if kind == 'str' and method in costs.STR_METHODS:
                 cost, note = costs.STR_METHODS[method]
-                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a string, {note}'
+                return cost_shape(cost, self.operand_size(func.value)), f'{method}() on a string, {note}'
             if kind == 'tuple' and method in costs.PYTHON_METHODS.get('list', {}):
                 cost, note = costs.PYTHON_METHODS['list'][method]      # a tuple scans like a list
-                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a tuple, {note}'
+                return cost_shape(cost, self.operand_size(func.value)), f'{method}() on a tuple, {note}'
             if kind and method in costs.PYTHON_METHODS.get(kind, {}):
                 cost, note = costs.PYTHON_METHODS[kind][method]
-                return cost_shape(cost, self.shape(func.value) or CONST), f'{method}() on a {kind}, {note}'
+                return cost_shape(cost, self.operand_size(func.value)), f'{method}() on a {kind}, {note}'
             if method in costs.PYTHON_ANY:
                 cost, note = costs.PYTHON_ANY[method]
                 return cost_shape(cost, CONST), f'{method}(), {note}'

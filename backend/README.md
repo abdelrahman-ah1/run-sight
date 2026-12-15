@@ -197,7 +197,8 @@ limited per /64 network, the block one home or phone usually gets.
 **Visitors on a shared address.** A whole campus, a lab or a mobile carrier's customers often reach the internet through
 one address, so public mode does not treat an address as one person. Each browser gets an anonymous visitor cookie
 (`codeviz_visitor`: a random id and its HMAC signature; `Path=/api`, `HttpOnly`, `SameSite=Lax`, and `Secure` over
-HTTPS) on its first `/api` request, which the page makes when it opens (`/api/health`). The small limits are per visitor;
+HTTPS) on its first run (`POST /api/trace` or `/api/count`), not when the browser only reads a page or calls
+`/api/health`. The small limits are per visitor;
 the address has larger ones, so a class of 30 can press Run together while one address still cannot take the whole
 server. A request without a valid cookie (a first visit, a forged one, a client that drops cookies) gets a new id each
 time, so the address limits are what bound it. The cookie is signed with `CODEVIZ_SECRET`, random at each start unless
