@@ -37,11 +37,11 @@ test('the header logo and the tab icon follow the theme', async ({ page }) => {
     const links = document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]');
     return links.length === 1 ? links[0].getAttribute('href') : `links:${links.length}`;
   });
-  expect(await icon()).toMatch(/\.\/brand\/runsight-icon-dark\.svg$/);   // one icon, and the theme effect owns it
+  await expect.poll(icon).toMatch(/\.\/brand\/runsight-icon-dark\.svg$/);   // one icon, and the theme effect owns it
   await page.getByRole('button', { name: 'Light mode', exact: true }).click();
   await expect(logo).toHaveAttribute('data-brand-variant', 'light');
   await expect(logo).toHaveAttribute('src', /\.\/brand\/runsight-logo\.svg$/);
-  expect(await icon()).toMatch(/\.\/brand\/runsight-icon\.svg$/);
+  await expect.poll(icon).toMatch(/\.\/brand\/runsight-icon\.svg$/);
   await page.reload();                                            // the pick, and the icon with it, survive a reload
   await expect(logo).toHaveAttribute('data-brand-variant', 'light');
   await expect(logo).toHaveAttribute('src', /\.\/brand\/runsight-logo\.svg$/);
