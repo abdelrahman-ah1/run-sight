@@ -15,6 +15,9 @@ import { Info } from './components/Info';
 // backend/app.py), so the app only draws its own footer where that section is absent: a saved session file, or a
 // development page.
 const HAS_INTRO = typeof document !== 'undefined' && !!document.getElementById('intro');
+// The intro section carries the page's own <h1> on the public home page, so the app draws its heading as an <h2> there:
+// two <h1>s leave a search engine guessing which one names the page.
+const APP_HEADING: 'h1' | 'h2' = HAS_INTRO ? 'h2' : 'h1';
 import { ExportMenu } from './components/ExportMenu';
 import { exportDiagramPng, printDiagram } from './exportdiagram';
 import { ExampleArt } from './components/ExampleArt';
@@ -274,7 +277,7 @@ export function App() {
       <div>
         <p className="brand"><img className="brand-logo" src={dark ? LOGO.dark : LOGO.light} alt="RunSight" width={320} height={80} data-brand-variant={dark ? 'dark' : 'light'}/>
           {embedded && <span className="brand-note">Shared session</span>}</p>
-        <h1>See what your code does to memory, one line at a time.</h1>
+        <APP_HEADING className={HAS_INTRO ? 'app-title' : undefined}>See what your code does to memory, one line at a time.</APP_HEADING>
         <p className="subtitle">{embedded
           ? 'An exported recording. It replays offline and never runs code.'
           : 'Run a Python or C++ program once, then step through it forwards and backwards, with every variable, object and pointer drawn where it lives. Replaying never runs your code again.'}</p>
@@ -327,5 +330,5 @@ export function App() {
         {notice && <p role="status" data-testid="export-notice">{notice}</p>}
       </> : undefined}/>
     </> : null}</div>
-    {!HAS_INTRO && <footer>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</footer>}</div></main>;
+    {!HAS_INTRO && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span></footer>}</div></main>;
 }
