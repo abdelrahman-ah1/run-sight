@@ -27,6 +27,10 @@ In a second terminal: `cd frontend`, `npm ci`, `npm run dev`, and open http://12
 | `POST /api/trace` with JSON `{source, stdin?, language?, timeout?, max_events?, start_line?}` | the trace, exactly as `trace_capture.capture()` returns it (`codeviz.trace/1.0`) |
 | `POST /api/count` with JSON `{source, stdin?, language?, timeout?, max_lines?}` | one counting run, no recording: `{status, lines, calls, per_line, functions, ms}` (`trace_capture.count()` for Python, `cpp_trace.count_cpp()` for C++ with gcov). Used by the growth estimate, once per input size |
 | `POST /api/visitor` with JSON `{token}` | public mode with Turnstile: checks the browser's Turnstile token with Cloudflare and answers `{ok: true}` with the visitor cookie ([Deploying](#deploying)) |
+| `POST /api/shares` with a gzip-compressed trace body (`Content-Encoding: gzip`, `Content-Type: application/json`) | feature 5: checks the gzip, unpacked size (20 MiB), basic `codeviz.trace/1.0` shape and quota, stores the trace and answers `201 {id, url, embed_url, expires_at}`. Off with 503 `share_disabled` unless `CODEVIZ_SHARE_DIR` is set ([Share links](#share-links)) |
+| `GET /api/shares/<id>` | the stored gzip trace (`Content-Encoding: gzip`, `Cache-Control: private, no-store`, `X-Robots-Tag: noindex`); bad, missing and expired ids answer `404 share_not_found` |
+| `GET /s/<id>` | public mode: the app shell for a shared recording, titled "Shared recording" and marked `noindex` |
+| `GET /embed/<id>` | public mode: the minimal replay shell (`frontend/embed.html`), no analytics scripts, marked `noindex`; only this path may be framed |
 | `GET /api/metrics` | with `Authorization: Bearer <CODEVIZ_METRICS_TOKEN>`: counts for monitoring, in Prometheus' text format; 404 when no token is set |
 | `GET /terms`, `GET /privacy` | public mode: the terms of use and the privacy page (`backend/pages/`), with the server's real limits and contact address |
 
@@ -36,11 +40,13 @@ Limits: source up to 64 KiB, stdin up to 8 KiB, `timeout` 0.05 to 10 seconds (de
 |---|---|---|
 | 401 | `bad_token` | Missing or wrong session token (see below) |
 | 403 | `bad_host`, `bad_origin`, `visitor_check` | Host is not localhost / 127.0.0.1 / ::1, or the Origin is not an allowed page; in public mode with Turnstile, a browser that has not passed the check (the page passes it and sends the run again) |
-| 413 | `too_large` | body over 300 kB, or source/stdin over their byte limits |
-| 415 | `bad_content_type` | POST that is not `application/json` |
-| 422 | `invalid_request` | missing or out-of-range field |
-| 429 | `busy`, `rate_limited` | more than `CODEVIZ_MAX_RUNS` (default 2) runs at once; in public mode also a visitor's or a network address's limits ([Deploying](#deploying)) |
-| 503 | `language_off`, `sandbox_unavailable` | the overload switch pauses this language (`CODEVIZ_PAUSE_FILE`); the sandbox stopped working |
+| 404 | `share_not_found` | a share link id that is malformed, missing or expired (GET `/api/shares/<id>`) |
+| 413 | `too_large` | body over 300 kB (other POSTs) or 5 MiB compressed (share uploads), unpacked share over 20 MiB, or source/stdin over their byte limits |
+| 415 | `bad_content_type`, `bad_content_encoding` | POST that is not `application/json`, or a share upload without `Content-Encoding: gzip` |
+| 422 | `invalid_request`, `invalid_trace` | missing or out-of-range field; share upload that is not a valid gzip `codeviz.trace/1.0` trace with at most 10,000 events |
+| 429 | `busy`, `rate_limited` | more than `CODEVIZ_MAX_RUNS` (default 2) runs at once; in public mode also a visitor's or a network address's limits; share creation over its hourly limit ([Deploying](#deploying)) |
+| 503 | `language_off`, `sandbox_unavailable`, `share_disabled` | the overload switch pauses this language (`CODEVIZ_PAUSE_FILE`); the sandbox stopped working; sharing is not configured |
+| 507 | `shares_full` | the share folder is at its quota; old links stay until they expire |
 
 Allowed Origins are the Vite dev and preview servers on `127.0.0.1` and `localhost` (ports 5173, 4173). Add more with `CODEVIZ_ORIGINS=http://127.0.0.1:3000,...`.
 
@@ -49,6 +55,17 @@ Allowed Origins are the Vite dev and preview servers on `127.0.0.1` and `localho
 **Counting runs** (`/api/count`) use the same checks and the same limit on runs at once. Status is `ok`, `error` (the program raised, crashed or did not compile), `limit` (more than `max_lines` line runs; Python, default 20 million, at most 50 million), `timeout`, `unsupported` or `worker_error`, again in an HTTP 200. A Python line counts each time it starts; a C++ line count is how often its code ran, from the compiler's own counters (a `--coverage` build run natively, read by the gcov matching the g++). A C++ program's own exit code is reported as `exit_code` and does not make the run fail. Output is discarded.
 
 Every trace response carries `Server-Timing: capture;dur=..., encode;dur=...` (`cache;desc=hit` for an answer from the repeat-run cache), and is gzip-compressed when the browser accepts it. With the cache on, answers also carry `X-Codeviz-Cache: hit` or `miss`.
+
+## Share links
+
+Feature 5 stores share links on disk when `CODEVIZ_SHARE_DIR` names a folder (off by default, so local runs keep only the offline export). `deploy/compose.yaml` sets it to the shared `shares` Docker volume. Each share is one gzip trace file named by a random 22-character id (128 bits); the file's timestamp is its creation time.
+
+- **Limits:** the upload is gzip-compressed, at most 5 MiB compressed and 20 MiB unpacked, with the basic `codeviz.trace/1.0` shape (`schema_version` and an `events` list, at most 10,000 events). The browser still validates the whole trace with `parseTrace` before replay.
+- **Retention:** `CODEVIZ_SHARE_DAYS` (default 30). Expired files are deleted when read and by a sweep at startup and once an hour. `CODEVIZ_SHARE_QUOTA_MB` (default 512) bounds the folder; when it is full, new links get 507 `shares_full` and old links stay until they expire.
+- **Creation limits:** `CODEVIZ_SHARES_PER_VISITOR_HOUR` (default 20) and `CODEVIZ_SHARES_PER_ADDRESS_HOUR` (default 200). In public mode with Turnstile on, the browser must have passed the visitor check; a share creation gets the visitor cookie when Turnstile is off. Reading a share link sets no cookie.
+- **Headers and logs:** the stored trace is sent with `Cache-Control: private, no-store` and `X-Robots-Tag: noindex`. `GET /api/health` reports only `share: {enabled, days}`. Metrics include `codeviz_shares_total{action,outcome}`, and the run log has one line per create/read without the trace, the id or the visitor.
+- **Pages and embeds:** `/s/<id>` serves the app shell, marked `noindex`, with the normal headers: `X-Frame-Options: DENY` and `frame-ancestors 'none'`. `/embed/<id>` serves `frontend/embed.html`, a minimal replay page with no GTM, Clarity or other analytics and no visitor cookie. Public mode uses `EMBED_SECURITY_HEADERS` for `/embed/` paths only: no `X-Frame-Options`, `frame-ancestors *`, and a CSP that names no analytics host. Every other page and API answer keeps `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
+- **Deploy:** the container image makes `/var/lib/codeviz/shares` owned by the app user; Docker fills a new `shares` volume from that folder. Both copies mount the same volume, so links survive a blue/green switch, rollback and restart. The sweep runs at startup and once an hour, so a restart removes expired files. Caddy allows bodies up to 6 MB, enough for a 5 MiB gzip share. `deploy/smoke.py` checks the share pages and headers, the API round trip when Turnstile is off, and (with `--container`) the share folder, expiry on read and the sweep.
 
 ## Speed and cancelling
 
@@ -225,6 +242,10 @@ public server:
 | `CODEVIZ_HTTPS` | the site is served over HTTPS (behind Cloudflare, for example): cookies get `Secure` and pages send HSTS |
 | `CODEVIZ_CACHE_HOURS` | how long the repeat-run cache keeps an answer (24), as the privacy page says |
 | `CODEVIZ_BUILD_CACHE_HOURS` | how long an unused C++ build folder, which holds the program's source, stays (24) |
+| `CODEVIZ_SHARE_DIR` | folder for share links; sharing is off when unset. `deploy/compose.yaml` sets `/var/lib/codeviz/shares` on the shared `shares` volume |
+| `CODEVIZ_SHARE_DAYS` | how long a share link lasts (30), as the privacy page says |
+| `CODEVIZ_SHARE_QUOTA_MB` | total size of stored share files before new links get 507 `shares_full` (512) |
+| `CODEVIZ_SHARES_PER_VISITOR_HOUR` / `CODEVIZ_SHARES_PER_ADDRESS_HOUR` | share links a browser or a network address may create per hour (20 / 200) |
 
 What public mode (`CODEVIZ_PUBLIC=1`) changes:
 
@@ -241,8 +262,9 @@ What public mode (`CODEVIZ_PUBLIC=1`) changes:
 | Frontend | the Vite dev or preview server | `frontend/dist` (or `CODEVIZ_STATIC`) from the same address |
 | Visitor check | none | Turnstile when its keys are set |
 | Terms and privacy | none | `/terms` and `/privacy` |
-| Run log | off | one line per answer |
-| Headers | | `nosniff`, `no-referrer`, no framing, `Cross-Origin-Opener-Policy`, a `Permissions-Policy` that turns off camera, microphone and the like, HSTS with `CODEVIZ_HTTPS`, and a Content-Security-Policy: scripts, styles, fonts and connections from the site itself only (plus Cloudflare's Turnstile script and frame when the check is on), no plugins, no `<base>`, no framing by other sites |
+| Share links | off unless `CODEVIZ_SHARE_DIR` is set | on when set, on the shared `shares` volume |
+| Run log | off | one line per answer (and per share link) |
+| Headers | | `nosniff`, `no-referrer`, no framing, `Cross-Origin-Opener-Policy`, a `Permissions-Policy` that turns off camera, microphone and the like, HSTS with `CODEVIZ_HTTPS`, and a Content-Security-Policy: scripts, styles, fonts and connections from the site itself only (plus Cloudflare's Turnstile script and frame when the check is on), no plugins, no `<base>`, no framing by other sites except `/embed/` paths, which allow framing and name no analytics host |
 
 ## Tests and measurements
 

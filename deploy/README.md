@@ -14,7 +14,7 @@ visitor ──HTTPS──> Cloudflare (CDN, DDoS shield, Turnstile)
 | --- | --- |
 | `setup.sh` | One-time server set-up: automatic security updates (kernel included), the kernel setting the sandbox needs, swap, Docker, a firewall that lets in SSH only, SSH with keys only, and the settings files |
 | `update.sh` | Deploys: builds the image, starts it on the idle copy, checks it, moves visitors to it, stops the old copy. Also `--rollback`, `--status`, `--settings`, `--fresh` |
-| `smoke.py` | The checks `update.sh` runs before any visitor reaches a new copy: the page, its security headers, the terms and privacy pages, a Python and a C++ run, and the sandbox tests inside the image |
+| `smoke.py` | The checks `update.sh` runs before any visitor reaches a new copy: the page, its security headers, the terms and privacy pages, a Python and a C++ run, a share link round trip and the `/s/` and `/embed/` pages with their headers (and inside the image the share folder, expiry and sweep), plus the sandbox tests |
 | `pause.sh` | The overload switch: pauses C++ runs, Python runs or both, with a message for visitors |
 | `compose.yaml` | The containers: two app copies, Caddy and cloudflared, each locked down (no capabilities, read-only, the seccomp profile, memory and process limits) |
 | `caddy/Caddyfile` | Caddy: sends visitors to the serving copy, and answers "restarting" if it is down |
@@ -94,6 +94,14 @@ Builds use the server's processors for a few minutes, so deploy at a quiet time.
 - **Metrics:** set `CODEVIZ_METRICS_TOKEN` (`openssl rand -hex 24` makes one), then point Grafana Cloud's or Datadog's Prometheus scraper at `https://<your domain>/api/metrics` with the header `Authorization: Bearer <token>`. It counts runs by status and language, run time, queue wait, refusals by reason, cache hits and visitor checks. Alert when busy refusals or rate limits keep rising, or when queue wait stays over a few seconds.
 - **Errors:** set `CODEVIZ_SENTRY_DSN` to a Sentry project's DSN. Reports keep where the server failed, never what a visitor sent: no code, input, output, cookies or addresses.
 
+## Share links and embeds
+
+- **Storage:** both copies mount the same Docker volume, `codeviz_shares`, at `/var/lib/codeviz/shares` (`CODEVIZ_SHARE_DIR`). A link made before a deploy keeps working after the blue/green switch, a `--rollback`, a container restart or a server reboot. The image makes the folder owned by the app user, and Docker fills a new volume from it.
+- **Expiry:** `CODEVIZ_SHARE_DAYS` (default 30). An expired file is deleted when it is read, by the hourly sweep and by the sweep at startup, so a restart removes anything that expired while the server was down. `CODEVIZ_SHARE_QUOTA_MB` (default 512) caps the folder; when it is full, new links get 507 `shares_full` and old links stay until they expire.
+- **Pages:** `/s/<id>` is the full read-only replay, marked `noindex` and not frameable. `/embed/<id>` is the small replay page: any site may frame it (no `X-Frame-Options`, `frame-ancestors *`), it loads no analytics scripts and sets no visitor cookie. Every other path stays `X-Frame-Options: DENY` with `frame-ancestors 'none'`.
+- **Checks:** `smoke.py` checks the share pages, their headers and the API answer for an unknown id. When the Turnstile check is off, it also makes a share link and reads it back. With `--container` it checks that the share folder is writable, that an expired share is removed on read and that the sweep removes expired files. To check a real link across a switch, make one before `sudo deploy/update.sh`, then open `/s/<id>` and `/embed/<id>` before and after the switch and after a restart: both must still open. With Turnstile on, make the link in a browser.
+- **Logs and limits:** creation is limited per browser and per network address (`CODEVIZ_SHARES_PER_VISITOR_HOUR`, `CODEVIZ_SHARES_PER_ADDRESS_HOUR`). The run log and metrics count creates and reads without the trace, the id or the visitor.
+
 ## How it is kept safe
 
 - **Two walls around every run.** Each run gets its own bubblewrap sandbox: no network, its own namespaces, time and memory limits, and no namespaces of its own. The sandbox runs inside a container with no capabilities, a read-only file system, a process limit, and a seccomp profile that allows only what bubblewrap and gdb need. The server refuses to start if the sandbox does not work.
@@ -101,7 +109,7 @@ Builds use the server's processors for a few minutes, so deploy at a quiet time.
 - **Nothing open but SSH.** Visitors arrive through the tunnel. Docker publishes the app and Caddy on 127.0.0.1 only, and Docker's own firewall rules do not bypass that.
 - **Secrets stay in `/etc/codeviz`**, readable by root only. Programs never see them: a run's environment is a short allowlist, and a test checks it.
 - **Patched automatically.** Ubuntu's and Docker's security updates install daily, and the server reboots at 03:00 UTC when a new kernel needs it. The containers start again by themselves.
-- **Little kept.** Recordings stay in memory for at most 24 hours, and log lines hold timings and status only (`/privacy` says the same to visitors).
+- **Little kept.** Recordings stay in memory for at most 24 hours. A share link you create stays on the `shares` volume until it expires (30 days by default; deleted when read, by the hourly sweep and at startup). Log lines hold timings and status only (`/privacy` says the same to visitors).
 
 ## When something goes wrong
 

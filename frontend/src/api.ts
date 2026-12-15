@@ -2,19 +2,24 @@
 // sandboxed, each browser has its own limits, and runs may need an invisible Cloudflare Turnstile check first (backend
 // /api/visitor). One place for that, shared by the run panel and the growth estimate.
 
-export interface ServerInfo { public: boolean; turnstile: string | null; visitor: boolean; paused: string[] }
+export interface ShareInfo { enabled: boolean; days: number }
+export interface ServerInfo { public: boolean; turnstile: string | null; visitor: boolean; paused: string[]; share: ShareInfo | null }
 
 let info: ServerInfo | null = null;
 let checking: Promise<void> | null = null;
 
 /** Remember what /api/health said about the server. */
 export function noteHealth(body: unknown): ServerInfo {
-  const b = (body ?? {}) as { public?: unknown; visitor_check?: { turnstile?: unknown } | null; visitor?: unknown; paused?: unknown };
+  const b = (body ?? {}) as { public?: unknown; visitor_check?: { turnstile?: unknown } | null; visitor?: unknown; paused?: unknown; share?: unknown };
+  const share = b.share && typeof b.share === 'object' && !Array.isArray(b.share) ? b.share as { enabled?: unknown; days?: unknown } : null;
   info = {
     public: b.public === true,
     turnstile: typeof b.visitor_check?.turnstile === 'string' ? b.visitor_check.turnstile : null,
     visitor: b.visitor === true,
     paused: Array.isArray(b.paused) ? b.paused.filter((x): x is string => typeof x === 'string') : [],
+    share: share && typeof share.enabled === 'boolean'
+      ? { enabled: share.enabled, days: typeof share.days === 'number' && Number.isFinite(share.days) && share.days > 0 ? share.days : 30 }
+      : null,
   };
   return info;
 }
@@ -93,19 +98,18 @@ export function ensureVisitor(again = false): Promise<void> {
   return checking;
 }
 
-/** POST a run (JSON) to the server: the visitor check first when needed, and once more if the server says this browser
- *  has not passed it (an expired cookie, a restarted server). */
-export async function postRun(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+/** Send a POST after the visitor check when needed, and once more if the server says this browser has not passed it
+ *  (an expired cookie, a restarted server). `send` builds the request each time. */
+async function withVisitor(send: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
   if (!info) {
     try {
       const health = await fetch('/api/health', { signal });
       if (health.ok) noteHealth(await health.json());
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') throw e;   // the run itself reports anything else
+      if (e instanceof DOMException && e.name === 'AbortError') throw e;   // the caller reports anything else
     }
   }
   await ensureVisitor();
-  const send = () => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify(body) });
   let response = await send();
   if (response.status === 403 && info?.turnstile) {
     const code = await response.clone().json().then((j) => j?.error?.code, () => null);
@@ -116,4 +120,14 @@ export async function postRun(path: string, body: unknown, signal?: AbortSignal)
     }
   }
   return response;
+}
+
+/** POST a run (JSON) to the server. */
+export function postRun(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  return withVisitor(() => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify(body) }), signal);
+}
+
+/** POST a gzipped trace for a share link. The server checks the gzip and stores it for CODEVIZ_SHARE_DAYS. */
+export function postGzip(path: string, body: Blob, signal?: AbortSignal): Promise<Response> {
+  return withVisitor(() => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, signal, body }), signal);
 }

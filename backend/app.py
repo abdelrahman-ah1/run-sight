@@ -50,6 +50,7 @@ import sandbox  # noqa: E402
 import trace_pool  # noqa: E402
 from backend.run_cache import KEPT_STATUSES, RunCache, pack, status_of, unstable  # noqa: E402
 from backend import ops  # noqa: E402
+from backend import shares  # noqa: E402
 from backend.complexity import analyze as analyze_complexity  # noqa: E402
 from backend.cpp_complexity import analyze as analyze_cpp_complexity  # noqa: E402
 
@@ -77,9 +78,9 @@ RUNS_PER_ADDRESS_MINUTE = int(os.environ.get("CODEVIZ_RUNS_PER_ADDRESS_MINUTE") 
 # one address share their visitors only if they are given the same CODEVIZ_SECRET.
 VISITOR_SECRET = os.environ.get("CODEVIZ_SECRET", "").encode() or secrets.token_bytes(32)
 VISITOR_COOKIE = "codeviz_visitor"
-# Public only: the paths that run a program. Without Turnstile, the visitor cookie is given on one of these, not when
-# the browser only reads a page or calls /api/health.
-VISITOR_RUN_PATHS = ("/api/trace", "/api/count")
+# Public only: the paths that run a program or create a share link. Without Turnstile, the visitor cookie is given on
+# one of these, not when the browser only reads a page or calls /api/health.
+VISITOR_RUN_PATHS = ("/api/trace", "/api/count", "/api/shares")
 STATIC_DIR = Path(os.environ.get("CODEVIZ_STATIC") or ROOT / "frontend" / "dist")
 # Memory for the repeat-run cache (backend/run_cache.py), in MB. On by default in public mode only: a local program may
 # read your own files, which can change between two runs of the same source.
@@ -125,7 +126,53 @@ CONTACT = os.environ.get("CODEVIZ_CONTACT", "support@runsight.tech").strip()
 SENTRY_DSN = os.environ.get("CODEVIZ_SENTRY_DSN", "").strip()
 
 
+def positive_env(name, default, cast=float):
+    """A positive number from the environment, or `default` when it is unset or unusable."""
+    try:
+        value = cast(os.environ.get(name) or default)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+# Share links (feature 5). Off unless CODEVIZ_SHARE_DIR names a folder; deploy/compose.yaml sets it to the shared volume.
+SHARE_DIR = os.environ.get("CODEVIZ_SHARE_DIR", "").strip()
+SHARE_DAYS = positive_env("CODEVIZ_SHARE_DAYS", 30.0, float)
+SHARE_QUOTA_BYTES = int(positive_env("CODEVIZ_SHARE_QUOTA_MB", 512.0, float) * 1024 * 1024)
+SHARE_PER_VISITOR_HOUR = int(positive_env("CODEVIZ_SHARES_PER_VISITOR_HOUR", 20, int))
+SHARE_PER_ADDRESS_HOUR = int(positive_env("CODEVIZ_SHARES_PER_ADDRESS_HOUR", 200, int))
+_share_store = (shares.ShareStore(SHARE_DIR, days=SHARE_DAYS, quota_bytes=SHARE_QUOTA_BYTES)
+                if SHARE_DIR else None)
+
+
 log = logging.getLogger("codeviz.backend")
+
+
+def share_info():
+    """What the page may show about share links. The folder itself and its quota stay private."""
+    days = int(SHARE_DAYS) if SHARE_DAYS.is_integer() else SHARE_DAYS
+    return {"enabled": _share_store is not None, "days": days}
+
+
+def start_share_sweeper():
+    """Sweep expired shares at startup and once an hour. Returns a stop function for shutdown."""
+    if _share_store is None:
+        return lambda: None
+    try:
+        _share_store.sweep()
+    except Exception as exc:  # a storage problem must not stop the server from serving runs
+        log.warning("Could not sweep share links at startup (%s)", type(exc).__name__)
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(3600):
+            try:
+                _share_store.sweep()
+            except Exception as exc:
+                log.warning("Could not sweep share links (%s)", type(exc).__name__)
+
+    threading.Thread(target=loop, name="codeviz-share-sweep", daemon=True).start()
+    return stop.set
 
 
 def allowed_origins():
@@ -207,18 +254,22 @@ async def lifespan(_app):
         os.environ["CODEVIZ_SANDBOX"] = "on"     # and if it stops working later, runs are refused, never unsandboxed
         _app.state.token = None
         keep_warm(WARM_WORKERS)
+        stop_shares = start_share_sweeper()
         try:
             yield
         finally:
             keep_warm(0)
+            stop_shares()
         return
     token, fd = acquire_token_file(token_path())
     _app.state.token = token
     keep_warm(WARM_WORKERS)
+    stop_shares = start_share_sweeper()
     try:
         yield
     finally:
         keep_warm(0)
+        stop_shares()
         # The file stays on exit (a leftover token opens nothing without a backend); closing the
         # descriptor releases the lock so the next backend can take over.
         _app.state.token = None
@@ -267,7 +318,9 @@ def refusal(request: Request):
 
 
 def body_refusal(request: Request):
-    if request.method == "POST":
+    # Share uploads have their own 5 MiB compressed limit (read in create_share); every other POST keeps the small
+    # JSON-body limit, so a run or count request cannot grow.
+    if request.method == "POST" and request.scope.get("path") != "/api/shares":
         if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return fail(415, "bad_content_type", "Send application/json.")
         length = request.headers.get("content-length")
@@ -286,12 +339,12 @@ class Guard:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             if PUBLIC:
-                send = with_security_headers(send)
+                send = with_security_headers(send, scope["path"].startswith("/embed/"))
             request = Request(scope)
             refused = refusal(request)
             if refused is not None:
                 return await refused(scope, receive, send)
-            # Without Turnstile, only a run request gives a visitor cookie. With Turnstile on, /api/visitor gives it
+            # Without Turnstile, only a run or share creation gives a visitor cookie. With Turnstile on, /api/visitor gives it
             # after a passed check; the other paths only read an existing cookie.
             if PUBLIC and scope["path"].startswith("/api/") and (TURNSTILE or scope["path"] in VISITOR_RUN_PATHS):
                 send = with_visitor(request, send)
@@ -338,18 +391,48 @@ def content_security_policy():
     ])
 
 
-SECURITY_HEADERS = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer"),
-                    (b"x-frame-options", b"DENY"), (b"content-security-policy", content_security_policy().encode()),
-                    (b"cross-origin-opener-policy", b"same-origin"),
-                    (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()")]
-if HTTPS:
-    SECURITY_HEADERS.append((b"strict-transport-security", b"max-age=15552000"))
+def embed_security_policy():
+    """Public mode, embed page: the replay only. No analytics hosts, and any site may frame it (D5)."""
+    return "; ".join([
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "frame-src 'none'",
+        "worker-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors *",
+    ])
 
 
-def with_security_headers(send):
+def security_headers(embed=False):
+    """The public security headers. Only the embed page omits X-Frame-Options and allows framing (D5); every other
+    answer keeps frame-ancestors 'none' and X-Frame-Options: DENY."""
+    headers = [(b"x-content-type-options", b"nosniff"), (b"referrer-policy", b"no-referrer")]
+    if not embed:
+        headers.append((b"x-frame-options", b"DENY"))
+    headers += [(b"content-security-policy", (embed_security_policy() if embed else content_security_policy()).encode()),
+                (b"cross-origin-opener-policy", b"same-origin"),
+                (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()")]
+    if HTTPS:
+        headers.append((b"strict-transport-security", b"max-age=15552000"))
+    return headers
+
+
+SECURITY_HEADERS = security_headers(False)
+EMBED_SECURITY_HEADERS = security_headers(True)
+
+
+def with_security_headers(send, embed=False):
+    headers = EMBED_SECURITY_HEADERS if embed else SECURITY_HEADERS
+
     async def wrapped(message):
         if message["type"] == "http.response.start":
-            message = dict(message, headers=[*message.get("headers", []), *SECURITY_HEADERS])
+            message = dict(message, headers=[*message.get("headers", []), *headers])
         await send(message)
     return wrapped
 
@@ -387,9 +470,10 @@ def with_visitor(request: Request, send):
     """Public mode: name the browser behind this request, so visitors who share one network address are limited one by
     one. A valid cookie names the visitor. Without one (a first visit, an old or forged cookie, or a client that drops
     cookies) a new anonymous id is made and set on the answer; such a client is a new visitor each time, so it is the
-    per-address limits that bound it. Without Turnstile, Guard calls this only on run requests (/api/trace,
-    /api/count), so the cookie is given on the first run and not when the browser only reads a page. With Turnstile
-    on, only a passed check gives a cookie (/api/visitor), and runs without one are refused (admit)."""
+    per-address limits that bound it. Without Turnstile, Guard calls this only on run and share creation requests
+    (/api/trace, /api/count, /api/shares), so the cookie is given on the first run or share link and not when the browser
+    only reads a page. With Turnstile on, only a passed check gives a cookie (/api/visitor), and runs and share links
+    without one are refused (admit)."""
     ident = visitor_from(request.cookies.get(VISITOR_COOKIE))
     request.state.visitor = ident
     if ident is not None or TURNSTILE:
@@ -482,7 +566,7 @@ def health_body(request: Request) -> dict:
     return {"status": "ok", "python": sys.version.split()[0], "max_concurrent_runs": MAX_CONCURRENT_RUNS, "cpp": cpp_status(),
             "public": PUBLIC, "sandbox": sandbox.status(), "cache": _cache.status(), "warm_workers": WARM_WORKERS,
             "paused": sorted(PAUSE.now()[0]), "visitor_check": {"turnstile": TURNSTILE_SITE_KEY} if TURNSTILE else None,
-            "visitor": getattr(request.state, "visitor", None) is not None}
+            "visitor": getattr(request.state, "visitor", None) is not None, "share": share_info()}
 
 
 @app.get("/api/health")
@@ -494,7 +578,7 @@ def health(request: Request):
     cpp = cpp_status()
     return {"status": "ok", "public": PUBLIC, "paused": sorted(PAUSE.now()[0]),
             "visitor_check": {"turnstile": TURNSTILE_SITE_KEY} if TURNSTILE else None,
-            "visitor": getattr(request.state, "visitor", None) is not None,
+            "visitor": getattr(request.state, "visitor", None) is not None, "share": share_info(),
             "cpp": {"available": cpp["available"],
                     **({"unsupported_platform": True} if cpp.get("unsupported_platform") else {})}}
 
@@ -659,6 +743,37 @@ async def wait_for_slot(request: Request):
 
 _cache = RunCache(CACHE_MB * 1024 * 1024, CACHE_HOURS * 3600)
 _metrics = ops.Metrics()
+
+
+class ShareLimits:
+    """Creation limits for share links: a sliding hour for each visitor and each network address."""
+    def __init__(self, visitor_limit, address_limit):
+        self.visitor_limit = visitor_limit
+        self.address_limit = address_limit
+        self.lock = threading.Lock()
+        self.recent = {}
+
+    def admit(self, visitor, address):
+        """None when a new share may be kept now, else the 429 response. A refused request counts against nothing."""
+        now = time.monotonic()
+        limits = [(("visitor", visitor), self.visitor_limit,
+                   f"You made {self.visitor_limit} share links in the last hour. Wait a while, then try again."),
+                  (("address", address), self.address_limit,
+                   f"{self.address_limit} share links were made from your network in the last hour. Wait a while, then try again.")]
+        with self.lock:
+            for key, limit, message in limits:
+                recent = [t for t in self.recent.get(key, ()) if now - t < 3600]
+                self.recent[key] = recent
+                if len(recent) >= limit:
+                    return fail(429, "rate_limited", message)
+            for key, _, _ in limits:
+                self.recent[key].append(now)
+            if len(self.recent) > 10000:
+                self.recent = {k: v for k, v in self.recent.items() if v and now - v[-1] < 3600}
+            return None
+
+
+_share_limits = ShareLimits(SHARE_PER_VISITOR_HOUR, SHARE_PER_ADDRESS_HOUR)
 
 
 def cache_key(endpoint, language, source, *rest):
@@ -905,6 +1020,78 @@ async def visitor_check(req: VisitorRequest, request: Request):
     return JSONResponse({"ok": True}, headers={"set-cookie": cookie, "cache-control": "no-store"})
 
 
+def share_answer(action, response, started, size=0):
+    """Count one share answer, and log one line without the trace, the id or the visitor."""
+    code = getattr(response, "codeviz_code", None)
+    outcome = "ok" if response.status_code < 400 else (code or f"http_{response.status_code}")
+    _metrics.share(action, outcome)
+    if RUN_LOG:
+        ops.run_log.info("share %s status=%s bytes=%d total_ms=%d", action, outcome, size,
+                         round((time.perf_counter() - started) * 1000))
+    return response
+
+
+async def read_share_upload(request: Request):
+    """Read up to 5 MiB of gzip trace from the request stream. Returns (bytes, None) or (None, error response)."""
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return None, fail(415, "bad_content_type", "Send application/json.")
+    if request.headers.get("content-encoding", "").strip().lower() != "gzip":
+        return None, fail(415, "bad_content_encoding", "Send the trace with Content-Encoding: gzip.")
+    length = request.headers.get("content-length")
+    if length is not None and (not length.isdigit() or int(length) > shares.MAX_COMPRESSED):
+        return None, fail(413, "too_large", f"The compressed recording is larger than the {shares.MAX_COMPRESSED // 1048576} MiB share limit.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > shares.MAX_COMPRESSED:
+            return None, fail(413, "too_large", f"The compressed recording is larger than the {shares.MAX_COMPRESSED // 1048576} MiB share limit.")
+        data.extend(chunk)
+    if not data:
+        return None, fail(422, "invalid_trace", "The upload is empty.")
+    return bytes(data), None
+
+
+@app.post("/api/shares")
+async def create_share(request: Request):
+    """Store a gzip-compressed trace for 30 days and return its link. Never runs the program and never edits it."""
+    started = time.perf_counter()
+    if _share_store is None:
+        return share_answer("create", fail(503, "share_disabled", "Share links are not enabled on this server."), started)
+    if PUBLIC and TURNSTILE and getattr(request.state, "visitor", None) is None:
+        return share_answer("create", fail(403, "visitor_check", "This browser has not passed the visitor check yet. Reload the page, then try again."), started)
+    refused = _share_limits.admit(visitor_of(request), client_of(request))
+    if refused is not None:
+        return share_answer("create", refused, started)
+    compressed, refused = await read_share_upload(request)
+    if refused is not None:
+        return share_answer("create", refused, started)
+    try:
+        await run_in_threadpool(shares.check_upload, compressed, shares.MAX_UNPACKED)
+    except shares.ShareError as exc:
+        return share_answer("create", fail(exc.status, exc.code, exc.message), started)
+    try:
+        share_id, expires = _share_store.save(compressed)
+    except shares.ShareError as exc:
+        return share_answer("create", fail(exc.status, exc.code, exc.message), started)
+    body = {"id": share_id, "url": f"/s/{share_id}", "embed_url": f"/embed/{share_id}",
+            "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires))}
+    response = JSONResponse(body, status_code=201, headers={"cache-control": "no-store", "x-robots-tag": "noindex"})
+    return share_answer("create", response, started, len(compressed))
+
+
+@app.get("/api/shares/{share_id:path}")
+def get_share(share_id: str):
+    """The stored gzip trace for one share link. Bad, missing and expired ids all answer the same 404."""
+    started = time.perf_counter()
+    if _share_store is None:
+        return share_answer("read", fail(503, "share_disabled", "Share links are not enabled on this server."), started)
+    blob = _share_store.get(share_id)
+    if blob is None:
+        return share_answer("read", fail(404, "share_not_found", "This share link does not exist or has expired."), started)
+    response = Response(blob, media_type="application/json",
+                        headers={"cache-control": "private, no-store", "x-robots-tag": "noindex", "content-encoding": "gzip"})
+    return share_answer("read", response, started, len(blob))
+
+
 @app.get("/api/metrics")
 def metrics(request: Request):
     """Counts for monitoring, in Prometheus' text format: runs by status, cache hits, refusals by reason, run and queue
@@ -933,7 +1120,7 @@ def policy_page(name):
                'program, its input or output, your address or your cookie) goes to Sentry, an error-tracking service, so that the problem '
                'can be fixed. See <a href="https://sentry.io/privacy/">Sentry\'s privacy policy</a>.</p>\n') if SENTRY_DSN else ""
     for key, value in (("contact", contact), ("cache_hours", f"{CACHE_HOURS:g}"), ("build_hours", f"{cpp_trace.BUILD_CACHE_HOURS:g}"),
-                       ("error_reports", reports)):
+                       ("share_days", f"{SHARE_DAYS:g}"), ("error_reports", reports)):
         text = text.replace("{{" + key + "}}", value)
     return HTMLResponse(text, headers={"cache-control": "no-cache"})
 
@@ -1007,6 +1194,14 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 
 # Public mode: the built frontend (npm run build) from the same address, so the page and /api share one origin. Mounted
 # last, so every /api route above wins.
+def shared_page(page):
+    """The served app for a share link: no search indexing and a title that names the shared recording."""
+    page = page.replace('<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"/>',
+                        '<meta name="robots" content="noindex"/>', 1)
+    return page.replace('<title>RunSight | Python and C++ code visualizer</title>',
+                        '<title>RunSight | Shared recording</title>', 1)
+
+
 if PUBLIC and (STATIC_DIR / "index.html").is_file():
     @app.get("/", response_class=HTMLResponse)
     def home():
@@ -1014,6 +1209,22 @@ if PUBLIC and (STATIC_DIR / "index.html").is_file():
         if 'id="intro"' not in page:                       # the text lives in the page, not only in the app's JavaScript
             page = page.replace("</body>", HOME_INTRO + "</body>", 1)
         return HTMLResponse(page, headers={"cache-control": "no-cache"})
+
+    @app.get("/s/{share_id}", response_class=HTMLResponse)
+    def shared_page_route(share_id: str):
+        # The app reads the id from the address and fetches GET /api/shares/<id>. The shell itself is read-only and
+        # not indexed; a malformed, missing or expired id gets the app's clear error message from that API answer.
+        page = shared_page((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+        return HTMLResponse(page, headers={"cache-control": "no-cache", "x-robots-tag": "noindex"})
+
+    @app.get("/embed/{share_id}", response_class=HTMLResponse)
+    def embed_page_route(share_id: str):
+        # A minimal shell with no analytics scripts. Guard picks EMBED_SECURITY_HEADERS for /embed/ paths, so this
+        # page may be framed by another site. The app reads the id and shows the trace read-only, or the clear 404.
+        path = STATIC_DIR / "embed.html"
+        if not path.is_file():
+            raise StarletteHTTPException(404, "Not Found")
+        return HTMLResponse(path.read_text(encoding="utf-8"), headers={"cache-control": "no-cache", "x-robots-tag": "noindex"})
 
 
 NOT_FOUND_HTML = (PAGES_DIR / "404.html").read_text(encoding="utf-8")

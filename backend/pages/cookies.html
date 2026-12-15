@@ -66,7 +66,7 @@
 <body><main>
 <nav><a href="/">RunSight</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></nav>
 <h1>Cookies</h1>
-<p class="muted">Last updated December 13, 2026</p>
+<p class="muted">Last updated December 15, 2026</p>
 <p>RunSight uses cookies for two small jobs: telling one browser from the next so that each gets a fair share of runs, and letting
 the two analytics services I use count a visit once instead of on every page. The site runs no ads and sets nothing to target an
 ad at you.</p>
@@ -77,7 +77,7 @@ eight Microsoft cookies from six names.</p>
 <table>
 <tr><th>Cookie</th><th>Set by</th><th>Party</th><th>What it is for</th><th>How long</th></tr>
 <tr><td><code>codeviz_visitor</code></td><td data-label="Set by">this site</td><td data-label="Party">first party</td><td data-label="What it is for">A random number and its signature, so each browser gets its fair share of runs even when a whole class shares one network
-address. Given on the first run, not on reading a page.</td><td data-label="How long">A year, or a week when the browser check is on</td></tr>
+address. Given on the first run or first share link, not on reading a page. Reading a share link or an embed page sets no cookie.</td><td data-label="How long">A year, or a week when the browser check is on</td></tr>
 <tr><td><code>_ga</code></td><td data-label="Set by">Google Analytics</td><td data-label="Party">first party</td><td data-label="What it is for">A random identifier for the browser, so the page views here count as one visitor rather than a new one on every page.</td><td data-label="How long">Two years</td></tr>
 <tr><td><code>_ga_XQWE0R0039</code></td><td data-label="Set by">Google Analytics</td><td data-label="Party">first party</td><td data-label="What it is for">The same identifier, kept for this site's own Analytics data stream.</td><td data-label="How long">Two years</td></tr>
 <tr><td><code>_clck</code></td><td data-label="Set by">Microsoft Clarity</td><td data-label="Party">first party</td><td data-label="What it is for">Clarity's identifier for the browser, so the visits it records are one browser's visits.</td><td data-label="How long">A year</td></tr>
@@ -93,6 +93,7 @@ address. Given on the first run, not on reading a page.</td><td data-label="How 
 <p>Two things are stored in your browser that are not cookies: your current draft in local storage, so a refresh does not lose
 it, and an entry in session storage that Clarity uses for the same visit. Your theme and detail setting are stored there too, but
 only once you change them. None of it leaves your browser.</p>
+<p>Shared embed pages (<code>/embed/&lt;id&gt;</code>) load no analytics scripts and set no cookies.</p>
 <div class="clear" id="clear" hidden>
 <h2>What this page can clear</h2>
 <p>This button clears the Google Analytics and Clarity cookies this page can read and the draft, theme and detail settings in

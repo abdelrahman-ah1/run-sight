@@ -69,7 +69,7 @@ To run all tests: `npm test` (unit), and `npm run test:ui` (Chrome; it starts bo
 - The file contains the replay app itself plus the recording: the program source, every captured value and the program output. It contains nothing else, no file paths, no credentials. **Whoever receives the file can read all of it**, so share it only when you are happy to share the code and its output. The app says this next to the button and inside the shared view.
 - The file blocks all network access by itself (a Content-Security-Policy with `default-src 'none'`), and the source and output are inserted as text, never as markup.
 - `sample-sessions/12_linked_list_insert.session.html` is a ready-made example. Double-click it to see what a recipient sees.
-- No real share link yet: that needs hosting (open question in plan.md).
+- Share links and embeds came with feature 5; see below.
 
 ## What was new in M3
 
@@ -80,6 +80,14 @@ To run all tests: `npm test` (unit), and `npm run test:ui` (Chrome; it starts bo
 - Dark and light mode, desktop and phone layout. On a narrow screen the diagram scrolls sideways inside its own panel.
 - Five new bundled examples (11 to 15) with their Python in `frontend/programs/`. They are recorded by the repo's own `trace_capture.py` (see `make_examples.py`).
 - The trace format and the M1 files are untouched.
+
+## Share links and embeds (feature 5)
+
+- **Create share link.** When `/api/health` reports `share.enabled` (the public deploy; locally only when `CODEVIZ_SHARE_DIR` is set), **Save or share** has **Create share link**. It gzips the same validated trace text that Export session embeds, posts it to `POST /api/shares`, and shows the link at `/s/<id>` with a **Copy link** button, the expiry date (UTC) and the share notice: the server keeps the source, captured values and output for 30 days, and anyone with the link can read it. It also shows the embed code for `/embed/<id>` (an iframe at a fixed height plus a link to the full view) with a **Copy embed code** button.
+- **Full share view.** `/s/<id>` fetches `GET /api/shares/<id>` once, checks the trace with `parseTrace` and opens the normal replay read-only. The editor, loader, Save/Export menu and editor-change notes are hidden; the header says "Shared recording" and shows the share notice. Missing, expired and unreachable links show a clear message. Loading a share link is a GET only and never retries an upload.
+- **Embed page.** `/embed/<id>` serves the small shell `embed.html` (a second Vite page, same app entry). It hides the header extras, share notice, footer and Save/Export menu, and shows a bar with **Open full view** to `/s/<id>`. It loads no GTM or Clarity scripts and sets no visitor cookie. The server page routes and framing rules are in `backend/README.md`; only `/embed/` may be framed.
+- **Build.** Main app assets load from root `/`, so nested paths work. The offline export template keeps its relative build and still works offline. Share and embed pages are `noindex`.
+- **Tests:** `tests/share.test.ts` and `tests/sharelink.test.ts` cover the helpers; `tests/share.spec.ts` covers creating a link, the `/s/<id>` view with its errors, the embed code and the `/embed/<id>` page (no analytics requests, no visitor cookie, phone width, themes, stepping).
 
 ## Changing the frontend
 
@@ -190,7 +198,7 @@ The last two commands are optional for normal use, required for browser tests. T
 - All seven run statuses, snapshot omissions, opaque values and truncated values remain visible. `complete` does not mean every value was captured.
 - Empty recordings, one-event recordings and partial captures are supported. Broken/missing fields or references get a field-specific error; the previous valid recording is kept.
 - Reader limits: 20 MiB and 10,000 events. The exact documented schema 1.0 is supported. Future minor versions require a compatibility review rather than silently guessing.
-- No editor, tracing API, backend, breakpoints, watch expressions, hosted runner or share link. Those are later milestones. Export exists as of M3.5.
+- No editor, tracing API, backend, breakpoints, watch expressions or hosted runner. Those are later milestones. Export exists as of M3.5; share links and embeds as feature 5.
 
 The M1 runner is only for trusted local programs, not a sandbox. Replay cannot undo side effects from the original run. Do not run strangers' source or expose the runner on the internet.
 

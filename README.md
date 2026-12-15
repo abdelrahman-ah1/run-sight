@@ -69,6 +69,14 @@ npm run dev        # open http://127.0.0.1:5173
 
 Then follow `docs/DEMO.md`: four short demos (aliasing, a linked list with a breakpoint, your own program with a watch, a C++ memory bug), each with what you should see.
 
+## Share links and embeds
+
+On the public site, **Save or share → Create share link** stores a compressed copy of the recording on the server for
+30 days by default and gives a full view at `/s/<id>` and an embed address at `/embed/<id>` that any site may frame.
+Share and embed pages are not indexed by search engines; the embed page loads no analytics scripts and sets no visitor
+cookie. Local runs keep the offline export and hide the action unless `CODEVIZ_SHARE_DIR` is set. The decisions,
+limits and API are in `docs/SHARE_LINKS.md` and `backend/README.md`; deploy checks are in `deploy/README.md`.
+
 You can also trace a Python file from the command line without any server:
 
 ```sh

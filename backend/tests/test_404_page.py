@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+ROOT = Path(__file__).resolve().parents[2]
+
 try:
     from backend import app as backend
 except ImportError as exc:  # M1 users who never installed backend/requirements.txt
@@ -64,6 +66,33 @@ class NotFoundPage(unittest.TestCase):
         response = asyncio.run(self.frontend().get_response("index.html", scope))
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("This page isn't here", response.path)   # the app itself, not the 404 page
+
+
+class SharedPage(unittest.TestCase):
+    def test_the_share_shell_is_noindex_and_titled_for_a_recording(self):
+        source = ('<!doctype html><title>RunSight | Python and C++ code visualizer</title>'
+                  '<meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1"/>')
+        page = backend.shared_page(source)
+        self.assertIn('<title>RunSight | Shared recording</title>', page)
+        self.assertIn('<meta name="robots" content="noindex"/>', page)
+        self.assertNotIn("index,follow", page)
+
+    def test_the_embed_shell_has_no_analytics_scripts(self):
+        page = (ROOT / "frontend" / "embed.html").read_text(encoding="utf-8")
+        for needle in ("googletagmanager", "GTM-", "clarity", "doubleclick", "google-analytics"):
+            self.assertNotIn(needle, page)
+        self.assertIn("/src/main.tsx", page)
+        self.assertIn('<meta name="robots" content="noindex"/>', page)
+
+    def test_only_the_embed_headers_allow_framing(self):
+        main = {k.decode(): v.decode() for k, v in backend.SECURITY_HEADERS}
+        embed = {k.decode(): v.decode() for k, v in backend.EMBED_SECURITY_HEADERS}
+        self.assertEqual(main["x-frame-options"], "DENY")
+        self.assertIn("frame-ancestors 'none'", main["content-security-policy"])
+        self.assertNotIn("x-frame-options", embed)
+        self.assertIn("frame-ancestors *", embed["content-security-policy"])
+        for host in ("clarity", "googletagmanager", "google-analytics", "doubleclick"):
+            self.assertNotIn(host, embed["content-security-policy"])
 
 
 if __name__ == "__main__":

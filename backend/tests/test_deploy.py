@@ -44,6 +44,13 @@ class DeployKit(unittest.TestCase):
         self.assertNotIn("seccomp=unconfined", compose)
         self.assertNotIn("privileged", compose)
 
+    def test_share_links_use_one_shared_volume(self):
+        # Both copies mount the same named volume, so links survive a blue/green switch, rollback and restart.
+        compose = (DEPLOY / "compose.yaml").read_text()
+        self.assertIn("CODEVIZ_SHARE_DIR: /var/lib/codeviz/shares", compose)
+        self.assertIn("- shares:/var/lib/codeviz/shares", compose)
+        self.assertRegex(compose, r"volumes:\n  builds:\n  shares:\n")
+
     def test_the_scripts_parse(self):
         for script in ("setup.sh", "update.sh", "pause.sh"):
             subprocess.run(["bash", "-n", str(DEPLOY / script)], check=True)
