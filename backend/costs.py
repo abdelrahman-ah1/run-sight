@@ -45,7 +45,7 @@ PYTHON_BUILTINS = {
 PYTHON_METHODS = {
     'list': {
         'append': (CONSTANT, 'one write at the end'),
-        'pop': (CONSTANT, 'one write at the end'),
+        'pop': (CONSTANT, 'one item off the end'),
         'sort': (NLOGN, 'sorting every item'),
         'reverse': (LINEAR, 'swapping every item'),
         'insert': (LINEAR, 'shifting the items after it'),
@@ -94,6 +94,13 @@ PYTHON_METHODS = {
         'heapify': (LINEAR, 'sifting every item'),
     },
 }
+
+# A call whose cost depends on its argument rather than on the container alone: `a.pop()` takes the last item in one
+# step, while `a.pop(0)` shifts every item after it down by one. Keyed by the literal argument the code writes.
+PYTHON_ARGUMENT_COSTS = {
+    ('list', 'pop'): {0: (LINEAR, 'popping the first item shifts every item after it')},
+}
+
 
 # Strings: a scan is a scan, and building one costs the characters it is made of.
 STR_METHODS = {
@@ -173,6 +180,15 @@ UNKNOWN_POLICY = ('a call the table does not know is not charged a guess: the re
                   'call, so a wrong class is never taught')
 
 
+def argument_cost(kind: str, method: str, value) -> tuple[str, str] | None:
+    """What this call on this container costs when its argument decides that, else None. `value` is the literal the
+    code passes, or None when it passes something the reader cannot read."""
+    row = PYTHON_ARGUMENT_COSTS.get((kind, method))
+    if row is None:
+        return None
+    return row.get(value) if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def coverage() -> list[dict]:
     """Every row of the table: its family, cost and note."""
     rows: list[dict] = []
@@ -181,6 +197,10 @@ def coverage() -> list[dict]:
     for kind, methods in PYTHON_METHODS.items():
         for name, (cost, note) in methods.items():
             rows.append({'operation': f'{kind}.{name}()', 'cost': cost, 'note': note, 'family': 'Python method', 'applied': True})
+    for (kind, name), by_value in PYTHON_ARGUMENT_COSTS.items():
+        for value, (cost, note) in by_value.items():
+            rows.append({'operation': f'{kind}.{name}({value})', 'cost': cost, 'note': note,
+                         'family': 'Python method, by argument', 'applied': True})
     for name, (cost, note) in PYTHON_ANY.items():
         rows.append({'operation': f'any.{name}()', 'cost': cost, 'note': note, 'family': 'Python method, any container', 'applied': True})
     for name, (cost, note) in STR_METHODS.items():
