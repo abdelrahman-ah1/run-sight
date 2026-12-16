@@ -25,12 +25,20 @@ test('Save or share makes a share link from a gzip trace and shows the link, exp
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true,
       value: { writeText: async (text: string) => { (window as unknown as { copied: string }).copied = text; } } });
+    // Playwright cannot read the body of a request whose body is a Blob in Chromium or WebKit (microsoft/playwright
+    // #6479, #37144), so keep a copy of what the page sends here instead: the bytes are the same ones on the wire.
+    const post = window.fetch;
+    (window as unknown as { uploads: number[][] }).uploads = [];
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init && typeof init.body === 'object' && init.body instanceof Blob) {
+        (window as unknown as { uploads: number[][] }).uploads.push(Array.from(new Uint8Array(await init.body.arrayBuffer())));
+      }
+      return post(input, init);
+    };
   });
-  let uploaded: Buffer | null = null;
   let encoding = '';
   await page.route('**/api/shares', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
-    uploaded = route.request().postDataBuffer() ?? null;
     encoding = route.request().headers()['content-encoding'] ?? '';
     await route.fulfill({
       status: 201, contentType: 'application/json',
@@ -52,8 +60,9 @@ test('Save or share makes a share link from a gzip trace and shows the link, exp
   await expect(page.getByTestId('share-result')).toContainText('30 days');
 
   expect(encoding).toBe('gzip');
-  expect(uploaded).not.toBeNull();
-  const sent = JSON.parse(gunzipSync(uploaded!).toString('utf8'));
+  const body = await page.evaluate(() => (window as unknown as { uploads: number[][] }).uploads[0] ?? null);
+  expect(body).not.toBeNull();
+  const sent = JSON.parse(gunzipSync(Buffer.from(body!)).toString('utf8'));
   expect(sent.schema_version).toBe('codeviz.trace/1.0');
   expect(sent.source).toContain('b = a');
   await expect(page.getByTestId('share-error')).toHaveCount(0);

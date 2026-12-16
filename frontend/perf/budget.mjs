@@ -6,6 +6,10 @@
 // 2. Replay speed in real Chromium (perf/measure.mjs against vite preview): opening a 10,000-step recording, and the
 //    95th-percentile time of a Next click and of a slider seek. CI machines vary, so these limits leave room.
 // Prints a table and exits 1 when anything is over. Raise a limit only on purpose, in the same change that needs it.
+// allJsKb went from 145 to 155 when share links and Ask the recording landed: they add 8.2 KB gzipped to the replay
+// chunk (140.3 -> 148.5 KB on this build), while the first screen, the number that decides how fast the page opens,
+// is unchanged at 87.9 KB of its 95 KB. A bigger raise than that, or a rise in the first-screen budget, is a
+// different decision and should be argued for on its own.
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
