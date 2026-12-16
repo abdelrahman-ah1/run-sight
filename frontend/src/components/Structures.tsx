@@ -4,6 +4,7 @@ import { CARD, GEOM, REC, arrayOmitted, cardRows, portY, cellCentre, accessTarge
   linkFieldsByType, linkPath, recGeom, graphSpec, vertexCutOff, vertexDisplay, vertexEdges } from '../structures';
 import type { Link, Scene } from '../structures';
 import type { Value } from '../types';
+import { Icon, ICONS } from './Controls';
 import { FRAMES_W, FramesColumn, HEAP_TOP, layoutFrames } from './Frames';
 import { indexMarks } from '../indexmarks';
 import { buildStructureScene, structureDecision } from '../structureview';
@@ -47,10 +48,12 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice }: {
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice, fullscreen = false, onToggleFullscreen }: {
   scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; cpp?: boolean; onHoverNames?: (names: string[]) => void
   /** Structures the reader chose to draw as a graph instead of a grid, by array id (see ambiguousSpec in structures.ts). */
   graphChoice?: Readonly<Record<string, 'graph'>>; onGraphChoice?: (id: string) => void
+  /** The drawing takes the whole window, with the code floating over it (Replay owns the state and the code window). */
+  fullscreen?: boolean; onToggleFullscreen?: () => void
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -228,7 +231,8 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
     </g>;
   };
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
-  return <section className="panel structures" aria-label="Structures" data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
+  return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
+    data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
     <div className="structures-head"><h2>Structures <small>{structScene
       ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
       : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
@@ -238,6 +242,11 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
         <button type="button" aria-label="Zoom out" onClick={() => setZ(zoom / 1.25)}>−</button><output data-testid="zoom-level">{Math.round(zoom * 100)}%</output>
         <button type="button" aria-label="Zoom in" onClick={() => setZ(zoom * 1.25)}>+</button>
+        {/* An icon, not a word: the same button expands and compresses, and its accessible name says which it will do.
+            Escape is named in the tooltip and on the floating window's own Close button. */}
+        {onToggleFullscreen && <button type="button" className="icon-button zoom-icon" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
+          aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen: fill the window with the drawing, with the code over it (Esc leaves)'}
+          onClick={onToggleFullscreen}><Icon d={fullscreen ? ICONS.compress : ICONS.expand}/></button>}
         <button type="button" aria-pressed={showVars} data-testid="toggle-vars" title="Show or hide the stack frames and their arrows"
           onClick={() => setShowVars(!showVars)}>Variables</button>
         <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
