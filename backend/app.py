@@ -51,6 +51,11 @@ import trace_pool  # noqa: E402
 from backend.run_cache import KEPT_STATUSES, RunCache, pack, status_of, unstable  # noqa: E402
 from backend import ops  # noqa: E402
 from backend import shares  # noqa: E402
+from backend.traceversion import TRACE_SCHEMA, TRACE_VERSION  # noqa: E402
+# The app version has one home: frontend/package.json, the same file the frontend build reads. A release bumps it there
+# and both footers follow.
+APP_VERSION = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))["version"]
+APP_VERSION_SHORT = ".".join(APP_VERSION.split(".")[:2])     # "1.2"
 from backend.complexity import analyze as analyze_complexity  # noqa: E402
 from backend.cpp_complexity import analyze as analyze_cpp_complexity  # noqa: E402
 
@@ -1213,9 +1218,7 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 <a href="/learn/cpp-visualizer">C++ visualizer</a>
 <a href="/learn/aliasing">Python aliasing</a>
 </nav>
-<p class="rs-version">RunSight v1.2 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Sandboxed execution + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
-<p class="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>
-<p class="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</p>
+__HOME_FOOTER__
 </div>
 <style>
 .rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
@@ -1236,6 +1239,12 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 .rs-version a { color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px; }
 .rs-version a:hover { text-decoration-thickness:2px; }
 .rs-version a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
+/* The legal row: copyright left, acceptance and its links at the far end; two clean lines when the width runs out. */
+/* width:100% because the intro's own container lays its children out at content width. */
+.rs-legal { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 18px; margin:16px 0 0; width:100%; max-width:none; }
+.rs-legal .rs-copyright, .rs-legal .rs-acceptance { margin:0; }
+/* The build facts: a quieter footnote under the legal row. */
+.rs-build { margin:6px 0 0; color:var(--muted); font-size:11px; line-height:1.5; opacity:.75; }
 .rs-copyright { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
 .rs-copyright a { color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:2px; }
 .rs-acceptance { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
@@ -1244,6 +1253,18 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 </style>
 </section>
 """
+
+# One legal row: the copyright, then the acceptance sentence with its three links at the far end of the row. Under it,
+# a quieter line of build facts. The version numbers come from the two files that own them, so a release changes each
+# once: frontend/package.json for the app, backend/traceversion.py for the trace format.
+_HOME_FOOTER = (
+    '<div class="rs-legal">'
+    '<p class="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>'
+    f'<p class="rs-acceptance">{ACCEPTANCE}</p>'
+    '</div>'
+    f'<p class="rs-build">RunSight v{APP_VERSION_SHORT} &middot; Trace v{TRACE_VERSION} (Python and C++)</p>'
+)
+HOME_INTRO = HOME_INTRO.replace("__HOME_FOOTER__", _HOME_FOOTER)
 
 
 # Public mode: the built frontend (npm run build) from the same address, so the page and /api share one origin. Mounted
