@@ -7,9 +7,12 @@ import { stepLinkUrl } from '../steplink';
 import { timelineMarks } from '../timelinemarks';
 // Small inline icons (Unicode media symbols render as colour emoji on some systems). Decorative: each button keeps its
 // text or aria-label, so its accessible name is unchanged.
-const ICONS = { first: 'M3 3h2v10H3zM13 3v10L6 8z', last: 'M11 3h2v10h-2zM3 3v10l7-5z', prev: 'M11 3v10L4 8z', next: 'M5 3v10l7-5z',
-  play: 'M5 3v10l8-5z', pause: 'M4 3h3v10H4zM9 3h3v10H9z' };
-const Icon = ({ d }: { d: string }) => <svg className="icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d={d}/></svg>;
+export const ICONS = { first: 'M3 3h2v10H3zM13 3v10L6 8z', last: 'M11 3h2v10h-2zM3 3v10l7-5z', prev: 'M11 3v10L4 8z', next: 'M5 3v10l7-5z',
+  play: 'M5 3v10l8-5z', pause: 'M4 3h3v10H4zM9 3h3v10H9z',
+  // Fullscreen: arrows out of the corners; exit: arrows back into them.
+  expand: 'M2 6V2h4M2 2l4.5 4.5M14 10v4h-4M14 14l-4.5-4.5',
+  compress: 'M6 2v4H2M6 6L1.5 1.5M10 14v-4h4M10 10l4.5 4.5' };
+export const Icon = ({ d }: { d: string }) => <svg className="icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d={d}/></svg>;
 
 export function Controls({ playback: p, count, stops = [], events = [], stepLink = false }: { playback: ReturnType<typeof usePlayback>; count: number; stops?: readonly number[]; events?: readonly TraceEvent[]; stepLink?: boolean }) {
   // Visualization plan D1: step over a call, back over one, or out of the current function, as in a debugger.
