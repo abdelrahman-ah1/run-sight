@@ -198,6 +198,31 @@ class Supported(unittest.TestCase):
         right = last_line["heap"][root["fields"]["right"]["id"]]
         self.assertEqual((root["fields"]["k"]["value"], left["fields"]["k"]["value"], right["fields"]["k"]["value"]), (5, 2, 8))
 
+    def test_a_container_cut_short_still_reports_its_real_length(self):
+        # A node holds at most MAX_ITEMS (40) items, so a 100-item container is cut short. What it must not do is
+        # report 41 (the items captured, plus one): the length is the container's own, read from its printer.
+        source = ("#include <cstdio>\n"
+                  "#include <queue>\n"
+                  "#include <vector>\n"
+                  "int main() {\n"
+                  "  std::vector<int> v(100);\n"
+                  "  std::queue<int> q;\n"
+                  "  for (int i = 0; i < 100; i++) { v[i] = i; q.push(i); }\n"
+                  "  int total = (int)v.size() + (int)q.size();\n"
+                  "  printf(\"%d\\n\", total);\n"
+                  "  return 0;\n"
+                  "}\n")
+        r = cpp_trace.capture_cpp(source)
+        self.assertEqual((r["status"], r["complete"]), ("ok", True))
+        self.assertEqual(r["stdout"], "200\n")
+        ev = next(e for e in r["events"] if e["event"] == "line" and e["line"] == 8)
+        local = ev["frames"][-1]["locals"]
+        for name in ("v", "q"):                                  # a vector, and an adaptor read through its container
+            node = ev["heap"][local[name]["id"]]
+            self.assertTrue(node.get("truncated"), name)
+            self.assertEqual(len(node["items"]), 40, name)       # the capture stopped at MAX_ITEMS
+            self.assertEqual(node["length"], 100, name)          # and still says how long it really is
+
     def test_stdin(self):
         r = run("stdin_echo", stdin="Ada\n")
         self.assertEqual(r["stdout"], "hello Ada\n")
