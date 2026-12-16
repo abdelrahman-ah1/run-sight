@@ -107,7 +107,8 @@ test('a public server: the visitor check, a policy that blocks nothing the page 
   await page.getByTestId('hosted-note').getByRole('link', { name: 'Privacy' }).click();
   await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeVisible();
   await expect(page.getByRole('link', { name: 'help@example.org' })).toHaveAttribute('href', 'mailto:help@example.org');
-  await page.getByRole('link', { name: 'Terms' }).click();
+  // exact: the footer's acceptance line links "terms of use" to the same page, and both names contain "Terms".
+  await page.getByRole('link', { name: 'Terms', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Terms of use', level: 1 })).toBeVisible();
 });
 
