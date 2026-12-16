@@ -4,6 +4,7 @@
 None of these ever records a program's source, input or output, or a visitor's address or cookie."""
 import json
 import logging
+import re
 import threading
 import time
 import urllib.parse
@@ -217,12 +218,29 @@ def verify_turnstile(url, secret, token, remote_ip=None, timeout=5.0):
     return verdict.get("success") is True and verdict.get("action") == "visitor"
 
 
+# A share id is a key to a recording: it must never appear in a log line or an error report. These two helpers put
+# "<id>" in its place, for /s/<id>, /embed/<id> and /api/shares/<id>.
+SHARE_API_RE = re.compile(r"(/api/shares/)[^/?#\s]+")
+SHARE_PAGE_RE = re.compile(r"(/(?:s|embed)/)[^/?#\s]+")
+
+
+def scrub_share_path(value):
+    """The same path or URL with any share id replaced by "<id>"."""
+    return SHARE_PAGE_RE.sub(r"\1<id>", SHARE_API_RE.sub(r"\1<id>", str(value)))
+
+
+def route_label(request):
+    """What to call this request in a log: its route template when it has one, else its path with share ids removed."""
+    template = getattr(request.scope.get("route"), "path", None)
+    return template or scrub_share_path(request.url.path)
+
+
 def scrub_event(event, hint=None):
     """An error report keeps where the server failed, never what a visitor sent: no request body, headers, cookies or
     query, no user or address, no local variables, and no exception messages (they can quote a program)."""
     request = event.get("request")
     if isinstance(request, dict):
-        url = str(request.get("url", "")).split("?")[0]
+        url = scrub_share_path(str(request.get("url", "")).split("?")[0])
         event["request"] = {"method": request.get("method"), "url": url}
     for key in ("user", "extra"):
         event.pop(key, None)
