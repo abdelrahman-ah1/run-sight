@@ -38,6 +38,8 @@ COPY backend/ backend/
 COPY fixtures/ fixtures/
 COPY frontend/programs/ frontend/programs/
 COPY --from=frontend /app/frontend/dist frontend/dist
+# The backend reads the app version from this file at import (backend/app.py), so the runtime image needs it too.
+COPY frontend/package.json frontend/package.json
 # The build cache and its precompiled headers live on a named volume (deploy/compose.yaml) so a restart keeps them.
 # Share links live on another named volume. Docker fills a new empty volume from this folder, ownership included;
 # without it the volumes belong to root and the app, which runs as codeviz, cannot write there.
