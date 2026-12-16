@@ -279,6 +279,16 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
    so the row keeps its width and stays on one line at phone width. */
 .zoom-bar .zoom-icon { padding:0; min-width:30px; min-height:28px; display:inline-flex; align-items:center; justify-content:center; }
 .zoom-bar .zoom-icon .icon { display:block; }
+/* Fullscreen covers the page's step bar, so the same playback controls sit in this header: steps and counter left of the
+   zoom row, which stays right. The bar underneath is hidden while fullscreen is up, so there is one set, not two. */
+.fs-steps { display:flex; align-items:center; gap:4px; }
+.fs-steps button { padding:2px 8px; min-width:30px; min-height:28px; font-size:.8rem; }
+.fs-steps .icon-button { padding:0; min-width:30px; min-height:28px; display:inline-flex; align-items:center; justify-content:center; }
+.fs-steps .icon-button .icon { display:block; }
+.fs-steps output { min-width:104px; text-align:center; font-size:.8rem; color:var(--muted); }
+.structures.is-fullscreen .structures-head { justify-content:flex-start; }
+.structures.is-fullscreen .zoom-bar { margin-left:auto; }
+.replay-root:has(.structures.is-fullscreen) .sticky-bar { display:none; }
 .structure-choice { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 6px; }
 .amb-switch { display:inline-flex; align-items:center; gap:2px; font-size:.8rem; color:var(--muted); }
 .amb-switch .amb-what { margin-right:4px; font-family:var(--mono); }
