@@ -105,6 +105,65 @@ class StoreRules(unittest.TestCase):
             store.save(gz())
         self.assertEqual((caught.exception.status, caught.exception.code), (507, "shares_full"))
 
+    def test_a_refused_visitor_cap_deletes_nothing_and_stores_nothing(self):
+        blob = gz()
+        size = len(blob)
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=size * 2 + 8, clock=lambda: self.now[0])
+        a1 = store.save(blob, owner="A")
+        self.now[0] += 1
+        store.save(blob, owner="A")
+        before = sorted(p.name for p in self.folder.glob("*.json.gz"))
+        with self.assertRaises(shares.ShareError) as caught:      # cancel: no confirmation, so nothing happens
+            store.save(blob, owner="A")
+        self.assertEqual((caught.exception.status, caught.exception.code), (429, "visitor_full"))
+        self.assertEqual(caught.exception.extra["earliest"]["id"], a1.id)
+        self.assertRegex(caught.exception.extra["earliest"]["created_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(sorted(p.name for p in self.folder.glob("*.json.gz")), before)
+
+    def test_the_confirmation_deletes_that_visitors_earliest_and_stores_the_new_one(self):
+        blob = gz()
+        size = len(blob)
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=size * 2 + 8, clock=lambda: self.now[0])
+        a1 = store.save(blob, owner="A")
+        self.now[0] += 1
+        a2 = store.save(blob, owner="A")
+        self.now[0] += 1
+        b1 = store.save(blob, owner="B")
+        saved = store.save(blob, owner="A", confirm=a1.id)         # the visitor said yes to exactly this link
+        self.assertIsNone(store.get(a1.id))
+        self.assertIsNotNone(store.get(a2.id))
+        self.assertIsNotNone(store.get(b1.id))                     # never another visitor's
+        self.assertIsNotNone(store.get(saved.id))                  # and the new share is stored
+
+    def test_a_confirmation_for_another_visitors_link_deletes_nothing(self):
+        blob = gz()
+        size = len(blob)
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=size * 2 + 8, clock=lambda: self.now[0])
+        a1 = store.save(blob, owner="A")
+        self.now[0] += 1
+        store.save(blob, owner="A")
+        self.now[0] += 1
+        b1 = store.save(blob, owner="B")
+        with self.assertRaises(shares.ShareError) as caught:
+            store.save(blob, owner="A", confirm=b1.id)
+        self.assertEqual(caught.exception.code, "visitor_full")
+        self.assertIsNotNone(store.get(b1.id))
+        self.assertIsNotNone(store.get(a1.id))
+
+    def test_a_stale_confirmation_removes_nothing_more(self):
+        blob = gz()
+        size = len(blob)
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=size * 2 + 8, clock=lambda: self.now[0])
+        a1 = store.save(blob, owner="A")
+        self.now[0] += 1
+        a2 = store.save(blob, owner="A")
+        self.now[0] += 1
+        store.save(blob, owner="A", confirm=a1.id)
+        self.now[0] += 1
+        with self.assertRaises(shares.ShareError):                 # the same id again: it is gone, so nothing goes
+            store.save(blob, owner="A", confirm=a1.id)
+        self.assertIsNotNone(store.get(a2.id))
+
     def test_a_visitor_over_their_cap_is_refused_and_loses_nothing(self):
         blob = gz()
         size = len(blob)
@@ -346,14 +405,23 @@ class ShareAPI(unittest.TestCase):
         self.assertEqual((second, json.loads(raw)["error"]["code"]), (507, "shares_full"))
         self.assertEqual(s.request(f"/api/shares/{first_id}")[0], 200)   # the stored link still works
 
-    def test_a_visitor_over_their_own_cap_is_refused_with_its_limit(self):
+    def test_a_visitor_over_their_own_cap_is_refused_with_the_link_a_yes_would_delete(self):
         payload = gz()
         visitor_mb = (len(payload) + 64) / (1024 * 1024)         # room for one link from this browser
         s = self.local(CODEVIZ_SHARE_VISITOR_MB=repr(visitor_mb))
-        self.assertEqual(s.post_share()[1][0], 201)
         _, (status, _, raw) = s.post_share()
+        self.assertEqual(status, 201)
+        first_id = json.loads(raw)["id"]
+        _, (status, _, raw) = s.post_share()                     # cancel: no confirmation header
         self.assertEqual((status, json.loads(raw)["error"]["code"]), (429, "visitor_full"))
-        self.assertIn("Delete one of your links", json.loads(raw)["error"]["message"])
+        earliest = json.loads(raw)["error"]["earliest"]
+        self.assertEqual(earliest["id"], first_id)
+        self.assertRegex(earliest["created_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(s.request(f"/api/shares/{first_id}")[0], 200)      # nothing was deleted
+        _, (status, _, raw) = s.post_share(headers={"x-codeviz-confirm-delete": first_id})
+        self.assertEqual(status, 201, raw)                       # yes: that link goes and the new one is stored
+        self.assertEqual(s.request(f"/api/shares/{first_id}")[0], 404)
+        self.assertEqual(s.request(f"/api/shares/{json.loads(raw)['id']}")[0], 200)
 
     def test_one_upload_larger_than_the_pool_is_still_refused(self):
         payload = gz()
