@@ -336,18 +336,32 @@ def printer_for(val):
         return None
 
 
+LENGTH_COUNT_CEILING = 10000      # how far a truncated container is counted to report its length
+
+
 def container_length(pr, captured: int) -> int:
-    """How many items the container really holds. libstdc++'s printers know (size()), so a capture cut at MAX_ITEMS still
-    reports the true length instead of captured+1; a printer that cannot say leaves the number of items captured, which
-    with `truncated` set still draws as "more than this"."""
+    """How many items the container really holds, so a capture cut at MAX_ITEMS reports 100 for a 100-item vector
+    instead of captured+1 (41).
+
+    libstdc++'s printers do not all offer a size, but every one of them walks its children, so the length is counted
+    through children(). The count stops at LENGTH_COUNT_CEILING: a container with a million items must not stall every
+    snapshot of a recording, and one longer than the ceiling reports the ceiling. A printer that raises leaves the
+    number of items captured, which with `truncated` set still draws as "more than this"."""
     for name in ("size", "length"):
         fn = getattr(pr, name, None)
         if callable(fn):
             try:
                 return int(fn())
             except Exception:
-                continue
-    return captured
+                pass
+    count = 0
+    try:
+        for count, _ in enumerate(pr.children(), 1):
+            if count >= LENGTH_COUNT_CEILING:
+                return count
+    except Exception:
+        return captured
+    return count
 
 
 LIB_MAPS = {"std::map", "std::unordered_map", "std::multimap"}
