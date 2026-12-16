@@ -6,12 +6,12 @@ A share also has a delete token: its hash is kept in a small `<id>.delete` file 
 link can remove it early, and a wrong or missing token changes nothing. The folder is a Docker volume in public
 mode (deploy/compose.yaml), shared by the blue and green copies.
 
-Storage is bounded twice, and nothing is ever deleted to make room: a link someone has already sent keeps working
-until it expires or its maker deletes it, because the share page prints an expiry date and a link that stops early
-would break that promise without telling either side. One visitor (the id the hourly limits already use) may hold
-`per_visitor_bytes`; past that, a new link is refused with a message that names the limit, and the delete token is
-how they make room. The pool itself is `quota_bytes`; when it is full, new links are refused with a clear storage
-answer and the links already stored stay.
+Storage is bounded twice, and nothing is ever deleted implicitly: a link someone has already sent keeps working
+until it expires, its maker deletes it, or its maker says so in as many words. One visitor (the id the hourly
+limits already use) may hold `per_visitor_bytes`. Past that, `save` refuses with the refusal carrying the id and
+creation date of that visitor's earliest link, and a second request that names that same id may delete exactly it
+and store the new share in one action; anything else (no confirmation, another visitor's id, a stale id) deletes
+nothing. The pool itself is `quota_bytes`; when it is full, new links are refused and nothing is removed.
 
 The server checks the gzip and unpacked sizes and the basic trace shape. It does not run the program, does not
 decode or expand a pooled recording, and never treats the trace as markup. The browser still validates the full
@@ -57,12 +57,14 @@ Entry = namedtuple("Entry", "id path size mtime")
 
 
 class ShareError(Exception):
-    """A share request that cannot be completed. `status`, `code` and `message` fit the API's error JSON."""
-    def __init__(self, status: int, code: str, message: str):
+    """A share request that cannot be completed. `status`, `code` and `message` fit the API's error JSON; `extra` adds
+    fields to it (the visitor cap's refusal names the link a confirmation would delete)."""
+    def __init__(self, status: int, code: str, message: str, extra=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.extra = dict(extra or {})
 
 
 def _no_constant(value):
@@ -71,6 +73,11 @@ def _no_constant(value):
 
 def valid_id(share_id: str) -> bool:
     return isinstance(share_id, str) and bool(ID_RE.fullmatch(share_id))
+
+
+def iso_time(stamp: float) -> str:
+    """A time for the API and the page: UTC, seconds, no locale. The share page prints dates the same way."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
 
 
 def token_hash(token: str) -> str:
@@ -202,33 +209,47 @@ class ShareStore:
                 pass
         self.owners.pop(share_id, None)
 
-    def _check_room_locked(self, size: int, owner: str | None) -> None:
+    def _check_room_locked(self, size: int, owner: str | None, confirm: str | None) -> None:
         """Refuse a share that does not fit, or return.
 
-        Nothing is deleted to make room: a stored link keeps working until it expires or its maker deletes it, so a
-        visitor at their own cap is told the cap and pointed at the delete control, and a full pool answers plainly.
+        A visitor at their own cap is refused, and the refusal names their earliest link. Only a request that names
+        that same id deletes it, and only then is it deleted, in the same action that stores the new share. A missing
+        confirmation, another visitor's id, or an id that is no longer the earliest all delete nothing.
         """
         entries, _ = self._scan_locked(self.clock())
         total = sum(e.size for e in entries)
 
         if owner is not None and self.per_visitor_bytes > 0:
-            held = sum(e.size for e in entries if self.owners.get(e.id) == owner)
+            mine = [e for e in entries if self.owners.get(e.id) == owner]
+            held = sum(e.size for e in mine)
             if held + size > self.per_visitor_bytes:
-                limit = self.per_visitor_bytes // 1048576
-                raise ShareError(429, "visitor_full",
-                                 f"Your share links already hold {limit} MiB, which is as much as one visitor may keep. "
-                                 "Delete one of your links with its delete token, or wait for one to expire.")
+                earliest = min(mine, key=lambda e: (e.mtime, e.id)) if mine else None
+                if earliest is not None and confirm == earliest.id:
+                    self._remove_locked(earliest.id)      # the visitor named this link, so exactly this one goes
+                    total -= earliest.size
+                    held -= earliest.size
+                if held + size > self.per_visitor_bytes:
+                    limit = self.per_visitor_bytes // 1048576
+                    raise ShareError(429, "visitor_full",
+                                     f"Your share links already hold {limit} MiB, which is as much as one visitor may keep. "
+                                     "Sharing this needs your earliest link deleted first.",
+                                     extra={"earliest": {"id": earliest.id, "created_at": iso_time(earliest.mtime)}
+                                            if earliest is not None else None})
 
         if total + size > self.quota_bytes:
             raise ShareError(507, "shares_full", "Share storage is full right now. Try again later.")
 
-    def save(self, compressed: bytes, owner: str | None = None):
-        """Store one checked compressed trace. Returns Saved(id, expiry time, delete token)."""
+    def save(self, compressed: bytes, owner: str | None = None, confirm: str | None = None):
+        """Store one checked compressed trace. Returns Saved(id, expiry time, delete token).
+
+        `confirm` is the id of the visitor's own earliest link, taken from a previous refusal: giving it is how the
+        visitor agrees that link may be deleted to make room. It is checked against the store, never trusted.
+        """
         if len(compressed) > self.max_compressed:
             raise ShareError(413, "too_large", f"The compressed recording is larger than the {self.max_compressed // 1048576} MiB share limit.")
         now = self.clock()
         with self._locked():
-            self._check_room_locked(len(compressed), owner)
+            self._check_room_locked(len(compressed), owner, confirm)
             share_id = ""
             for _ in range(10):
                 candidate = secrets.token_urlsafe(ID_BYTES)
