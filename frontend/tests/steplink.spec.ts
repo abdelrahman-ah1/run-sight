@@ -110,6 +110,22 @@ test('a reader on a shared recording copies a link to the step they are on', asy
   expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(`http://127.0.0.1:5173/s/${ID}#step=12`);
 });
 
+test('a second recording in the same page starts at its own first step, not at the step the last one left', async ({ page }) => {
+  await mockHealth(page);
+  await page.route('**/api/examples', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"examples":[]}' }));
+  await page.goto('/');
+  await page.getByLabel('Example trace').selectOption('12_linked_list_insert');
+  await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(page.getByText(/Step 3 of \d+/).first()).toBeVisible();
+  await expect(page).toHaveURL(/#step=3$/);
+  // Another recording: the step in the bar belonged to the last one.
+  await page.getByLabel('Example trace').selectOption('05_alias');
+  await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
+  await expect(page).toHaveURL(/#step=1$/);
+});
+
 test('the editor page has no step link to copy: its recording is not on a server', async ({ page }) => {
   await mockHealth(page);
   await page.route('**/api/examples', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"examples":[]}' }));

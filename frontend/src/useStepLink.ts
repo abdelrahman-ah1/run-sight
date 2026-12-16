@@ -22,6 +22,10 @@ function writeStep(step: number): void {
  * Opens the recording at the step in the hash and keeps the hash on the step after that.
  * `index` is the current event index from usePlayback and `seek` is its own seek, so this adds no state of its own.
  */
+// The page load, not the recording, owns the incoming hash: the editor can show one recording after another in the same
+// page, and the second one must start at its own first step rather than at the step the first one left in the bar.
+let honouredThisPageLoad = false;
+
 export function useStepLink(index: number, count: number, seek: (i: number) => void): void {
   const at = useRef(index);
   at.current = index;
@@ -33,6 +37,13 @@ export function useStepLink(index: number, count: number, seek: (i: number) => v
   useLayoutEffect(() => {
     if (started.current || count < 1) return;
     started.current = true;
+    if (honouredThisPageLoad) {
+      // A recording opened in a page that already had one: step 1, and the bar follows it.
+      if (at.current !== 0) seekNow.current(0);
+      writeStep(1);
+      return;
+    }
+    honouredThisPageLoad = true;
     const wanted = stepIndexFromHash(location.hash, count);
     if (wanted !== at.current) seekNow.current(wanted);
     writeStep(wanted + 1);
