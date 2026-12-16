@@ -1166,6 +1166,7 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 <a href="/learn/aliasing">Python aliasing</a>
 </nav>
 <p class="rs-version">RunSight v1.2 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Sandboxed execution + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
+<p class="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>
 </div>
 <style>
 .rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
@@ -1186,6 +1187,8 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 .rs-version a { color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:2px; text-decoration-thickness:1px; }
 .rs-version a:hover { text-decoration-thickness:2px; }
 .rs-version a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
+.rs-copyright { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
+.rs-copyright a { color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:2px; }
 @media (max-width:640px) { .rs-intro { padding:24px 14px 32px; } .rs-intro-inner { padding:22px 18px 26px; border-radius:14px; } }
 </style>
 </section>
