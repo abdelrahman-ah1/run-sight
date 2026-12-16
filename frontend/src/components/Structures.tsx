@@ -47,8 +47,10 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames }: {
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice }: {
   scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; cpp?: boolean; onHoverNames?: (names: string[]) => void
+  /** Structures the reader chose to draw as a graph instead of a grid, by array id (see ambiguousSpec in structures.ts). */
+  graphChoice?: Readonly<Record<string, 'graph'>>; onGraphChoice?: (id: string) => void
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -225,7 +227,7 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
       })}
     </g>;
   };
-  const adjGroups = scene.adjGroups ?? [];
+  const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
   return <section className="panel structures" aria-label="Structures" data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
     <div className="structures-head"><h2>Structures <small>{structScene
       ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
@@ -241,6 +243,20 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
         <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
           onClick={() => setStructView(!structView)}>Structure view</button>
         <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button></div></div>
+    {/* A uniform rectangle that could be a grid or a graph: the reader picks, per structure. Default is the grid. */}
+    {!structScene && ambiguous.length > 0 && onGraphChoice && <div className="structure-choice" role="group" aria-label="How to draw this structure">
+      {ambiguous.map((a) => {
+        const graph = graphChoice?.[a.outer] === 'graph';
+        return <span className="amb-switch" key={a.outer} data-testid={`ambiguous-${a.outer}`}>
+          <span className="amb-what" title={`${a.n} rows of ${a.cols} integers`}>{a.outer} <small>{a.n} × {a.cols}</small></span>
+          <button type="button" aria-pressed={!graph} data-testid={`draw-matrix-${a.outer}`}
+            title="Draw this as a grid of numbers" onClick={() => graph && onGraphChoice(a.outer)}>Matrix</button>
+          <button type="button" aria-pressed={graph} data-testid={`draw-graph-${a.outer}`}
+            title={a.reading === 'matrix' ? 'Draw this as a graph, reading a 1 in cell i,j as the edge i to j' : 'Draw this as a graph, reading each row as neighbour indexes'}
+            onClick={() => !graph && onGraphChoice(a.outer)}>Graph</button>
+        </span>;
+      })}
+    </div>}
     <ul className="sr-only" data-testid="lane-summaries">{[...valueSummaries, ...summaries].map((s, i) => <li key={i}>{s}</li>)}</ul>
     {/* Only when the panel would otherwise be blank: with the frames column drawn, the frames already say what there is. */}
     {!scene.lanes.length && !scene.cards.length && !adjGroups.length && !withVars && <p className="empty" data-testid="structures-empty">No objects to draw at this step.

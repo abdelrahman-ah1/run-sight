@@ -269,6 +269,11 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .zoom-bar { display:flex; gap:4px; align-items:center; flex-wrap:wrap; max-width:100%; }
 .zoom-bar button { padding:2px 8px; min-width:30px; min-height:28px; font-size:.8rem; }
 .zoom-bar output { min-width:44px; text-align:center; font-size:.8rem; color:var(--muted); }
+.structure-choice { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 6px; }
+.amb-switch { display:inline-flex; align-items:center; gap:2px; font-size:.8rem; color:var(--muted); }
+.amb-switch .amb-what { margin-right:4px; font-family:var(--mono); }
+.amb-switch button { padding:2px 8px; min-height:28px; font-size:.8rem; border-radius:999px; background:transparent; }
+.amb-switch button[aria-pressed="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
 .structure-scroll:active { cursor:grabbing; }
 .card-head { fill:var(--ink); font:600 12px var(--mono); }
 .card-corner { fill:var(--muted); font:400 10px var(--mono); }

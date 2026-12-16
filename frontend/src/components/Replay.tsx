@@ -39,8 +39,10 @@ interface Props {
   stepLink?: boolean
   /** The recording is in this page's address (a share link, an embed, an exported session), so #step= is honoured. */
   deepLink?: boolean
+  /** Ambiguous structures the reader chose to draw as a graph; a change rebuilds the scenes with that choice. */
+  graphChoice?: Readonly<Record<string, 'graph'>>; onGraphChoice?: (id: string) => void
 }
-export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes, stepLink = false, deepLink = false }: Props) {
+export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes, stepLink = false, deepLink = false, graphChoice, onGraphChoice }: Props) {
   // Built once per trace; stops are recomputed only when the chosen lines change.
   const lineIndex = useMemo(() => buildLineIndex(trace.events), [trace]);
   const stops = useMemo(() => stopIndexes(lineIndex, breakpoints), [lineIndex, breakpoints]);
@@ -48,7 +50,9 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
   const p = usePlayback(trace.events.length, stops), event = trace.events[p.index];
   // Feature B: #step=12 in the address bar opens here at step 12, and stepping keeps the hash on the step.
   useStepLink(p.index, trace.events.length, p.seek, deepLink);
-  const scenes = useMemo(() => sceneCache(trace), [trace]);
+  // The choice is fixed per cache, so a different choice makes a different cache (scenes are still built lazily).
+  const graphAs = useMemo(() => new Set(Object.keys(graphChoice ?? {})), [graphChoice]);
+  const scenes = useMemo(() => sceneCache(trace, graphAs), [trace, graphAs]);
   const calls = useMemo(() => buildCallTree(trace.events), [trace]);
   // A function that calls itself: the call tree is the most telling panel, so it opens first (after Findings).
   const recursive = useMemo(() => calls.nodes.some((n) => n.parent !== null && calls.nodes[n.parent].fn === n.fn), [calls]);
@@ -174,6 +178,7 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
       </div>
       <div className={`col-right ${detailsOpen ? '' : 'closed'}`}>
         {event && <Structures nullWord={nullWord} source={trace.source} cpp={/g\+\+|gdb/.test(trace.runtime.implementation)} onHoverNames={setHoverNames} scene={scenes.get(p.index)} event={event}
+          graphChoice={graphChoice} onGraphChoice={onGraphChoice}
           settled={settledAt(trace.events, p.index)}
           prev={trace.events[p.index - 1]} prevScene={scenes.get(p.index - 1)}/>}
         <section className="panel tabs-panel" aria-label="Details">

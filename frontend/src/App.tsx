@@ -93,6 +93,9 @@ export function App() {
   // M4 state that outlives one recording: the editor draft, breakpoints and watches.
   const [editorOpen, setEditorOpen] = useState(true), [draft, setDraft] = useState(readDraft), [ranSource, setRanSource] = useState<string | null>(null), [runStats, setRunStats] = useState('');
   const [breakpoints, setBreakpoints] = useState<ReadonlySet<number>>(new Set()), [watches, setWatches] = useState<string[]>([]);
+  // A uniform grid that could honestly be drawn as a graph either way: the reader's choice, per structure, for this
+  // recording only (structures.ts ambiguousSpec). Empty means every one of them keeps the grid.
+  const [graphChoice, setGraphChoice] = useState<Record<string, 'graph'>>({});
   const [serverShare, setServerShare] = useState<{ enabled: boolean; days: number } | null>(null);
   const [shareBusy, setShareBusy] = useState(false), [linkedShare, setLinkedShare] = useState<{ id: string; url: string; embed_url: string; expires_at: string } | null>(null);
   // The delete token is only ever in the browser that made the link: kept for this page, and remembered for /s/<id>.
@@ -253,6 +256,11 @@ export function App() {
     if (accept(raw, 'editor-run', id, true)) setRunStats((s) => `${s}. Backend round trip ${Math.round(info.roundTripMs)} ms`);
   };
   const toggleBreakpoint = useCallback((line: number) => setBreakpoints((current) => { const next = new Set(current); if (!next.delete(line)) next.add(line); return next; }), []);
+  const toggleGraphChoice = useCallback((id: string) => setGraphChoice((c) => {
+    const next = { ...c }; if (next[id] === 'graph') delete next[id]; else next[id] = 'graph'; return next;
+  }), []);
+  // Object ids are per run, so a choice made in one recording must not follow the reader into the next one.
+  useEffect(() => { setGraphChoice({}); }, [trace]);
   const addWatch = useCallback((text: string): string | null => {
     const parsed = parseWatch(text);
     if (!parsed.ok) return parsed.error;
@@ -453,6 +461,7 @@ export function App() {
       {SHARED_ID && !EMBED && <p className="hint" data-testid="share-notice">{shareNotice}</p>}
       {/* The recording's name and Save or share lead the replay's status bar; the notes about it follow, when there are any. */}
       <Replay trace={trace} key={loaded} simple={simple} breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint}
+        graphChoice={graphChoice} onGraphChoice={toggleGraphChoice}
         watches={watches} onAddWatch={addWatch} onRemoveWatch={removeWatch} stepLink={!!SHARED_ID && !EMBED} deepLink={!!SHARED_ID || !!embedded} title={
         <span className="recording-name"><span className="recording-file">{name}</span>{!embedded && !SHARED_ID && <ExportMenu note={SHARE_NOTICE} actions={[
           ...(serverShare?.enabled ? [{ label: 'Create share link', what: `Make a link to this recording. ${shareLinkNotice(serverShare.days)}`, run: () => void createShareLink() }] : []),
@@ -498,4 +507,4 @@ export function App() {
       </> : undefined}/>
     </> : null}</div>
     {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span><span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span></footer>}</div></main>;
-}
+  }
