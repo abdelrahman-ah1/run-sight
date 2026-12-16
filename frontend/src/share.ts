@@ -25,12 +25,19 @@ export function shareAbsoluteUrl(url: string, origin = typeof location === 'unde
   return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
 }
 
-/** The clear line under a new share link, in UTC so it does not depend on the reader's clock or locale. */
+/** A date in the one form the share page prints, in UTC so it does not depend on the reader's clock or locale. */
+export function shareDateText(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return 'an earlier date';
+  return `${new Date(ms).toISOString().slice(0, 10)} (UTC)`;
+}
+
+/** The clear line under a new share link. */
 export function shareExpiryText(iso: string): string {
   if (!iso) return 'This link expires after 30 days.';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return 'This link expires after 30 days.';
-  return `This link works until ${new Date(ms).toISOString().slice(0, 10)} (UTC).`;
+  return `This link works until ${shareDateText(iso)}.`;
 }
 
 // The delete token for a link this browser made. It is the only permission the server accepts for an early delete, so
