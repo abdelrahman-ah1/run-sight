@@ -37,15 +37,17 @@ interface Props {
   onAddWatch: (text: string) => string | null; onRemoveWatch: (text: string) => void; title?: ReactNode; notes?: ReactNode
   /** A shared recording: the reader can copy a link that opens it at the step they are on. */
   stepLink?: boolean
+  /** The recording is in this page's address (a share link, an embed, an exported session), so #step= is honoured. */
+  deepLink?: boolean
 }
-export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes, stepLink = false }: Props) {
+export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes, stepLink = false, deepLink = false }: Props) {
   // Built once per trace; stops are recomputed only when the chosen lines change.
   const lineIndex = useMemo(() => buildLineIndex(trace.events), [trace]);
   const stops = useMemo(() => stopIndexes(lineIndex, breakpoints), [lineIndex, breakpoints]);
   const unreached = useMemo(() => unreachedLines(lineIndex, breakpoints), [lineIndex, breakpoints]);
   const p = usePlayback(trace.events.length, stops), event = trace.events[p.index];
   // Feature B: #step=12 in the address bar opens here at step 12, and stepping keeps the hash on the step.
-  useStepLink(p.index, trace.events.length, p.seek);
+  useStepLink(p.index, trace.events.length, p.seek, deepLink);
   const scenes = useMemo(() => sceneCache(trace), [trace]);
   const calls = useMemo(() => buildCallTree(trace.events), [trace]);
   // A function that calls itself: the call tree is the most telling panel, so it opens first (after Findings).

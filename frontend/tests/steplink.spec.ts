@@ -110,20 +110,21 @@ test('a reader on a shared recording copies a link to the step they are on', asy
   expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(`http://127.0.0.1:5173/s/${ID}#step=12`);
 });
 
-test('a second recording in the same page starts at its own first step, not at the step the last one left', async ({ page }) => {
+test('the editor leaves the address bar alone: its recording is the reader\'s own, so a stale step never moves it', async ({ page }) => {
   await mockHealth(page);
   await page.route('**/api/examples', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"examples":[]}' }));
-  await page.goto('/');
+  // A hash left over from an earlier recording, as limits.spec.ts and a reader's reload both produce.
+  await page.goto('/#step=5');
   await page.getByLabel('Example trace').selectOption('12_linked_list_insert');
   await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
+  expect(await shownStep(page)).toBe('0');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(page.getByText(/Step 3 of \d+/).first()).toBeVisible();
-  await expect(page).toHaveURL(/#step=3$/);
-  // Another recording: the step in the bar belonged to the last one.
+  await expect(page.getByText(/Step 2 of \d+/).first()).toBeVisible();
+  // Stepping writes nothing here, and loading another recording still starts at its first step.
+  await expect(page).toHaveURL(/#step=5$/);
   await page.getByLabel('Example trace').selectOption('05_alias');
   await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
-  await expect(page).toHaveURL(/#step=1$/);
+  expect(await shownStep(page)).toBe('0');
 });
 
 test('the editor page has no step link to copy: its recording is not on a server', async ({ page }) => {
