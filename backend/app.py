@@ -291,8 +291,8 @@ app = FastAPI(title="Code Visualizer local backend", docs_url=None, redoc_url=No
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 
 
-def fail(status, code, message):
-    response = JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+def fail(status, code, message, **extra):
+    response = JSONResponse({"error": {"code": code, "message": message, **extra}}, status_code=status)
     response.codeviz_code = code          # for the run log and /api/metrics
     return response
 
@@ -1079,9 +1079,12 @@ async def create_share(request: Request):
     except shares.ShareError as exc:
         return share_answer("create", fail(exc.status, exc.code, exc.message), started)
     try:
-        saved = _share_store.save(compressed, owner=visitor_of(request))
+        # The confirmation is an explicit, per-request header naming the visitor's own earliest link: a retry after
+        # that link is gone names nothing, so it deletes nothing.
+        saved = _share_store.save(compressed, owner=visitor_of(request),
+                                  confirm=request.headers.get("x-codeviz-confirm-delete") or None)
     except shares.ShareError as exc:
-        return share_answer("create", fail(exc.status, exc.code, exc.message), started)
+        return share_answer("create", fail(exc.status, exc.code, exc.message, **exc.extra), started)
     body = {"id": saved.id, "url": f"/s/{saved.id}", "embed_url": f"/embed/{saved.id}",
             "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(saved.expires)),
             # The only copy of the delete token: whoever made the link can remove it early. The server keeps its hash.
