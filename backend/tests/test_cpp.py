@@ -50,6 +50,31 @@ def heap_chain(event, start_ref, field="next"):
     return out
 
 
+class Scanner(unittest.TestCase):
+    """What the scanner refuses before anything is compiled. The reader needs no toolchain for this: it reads text."""
+
+    def kinds(self, source):
+        return [(d["kind"], d["line"]) for d in cpp_trace.scan_source(source)]
+
+    def test_a_bare_thread_name_after_using_namespace_std_is_refused(self):
+        # `using namespace std;` puts thread, jthread and async in their bare form, where the std:: pattern cannot see them:
+        # a program that starts a second thread was being traced as one thread.
+        for line in ("thread t;", "jthread j;", "auto f = async(g);"):
+            found = self.kinds("#include <cstdio>\nusing namespace std;\nint main() { %s return 0; }\n" % line)
+            self.assertIn(("threads", 3), found, line)
+
+    def test_a_thread_word_without_using_namespace_std_is_left_alone(self):
+        self.assertEqual(self.kinds("#include <cstdio>\nint main() { int thread = 3; return thread - 3; }\n"), [])
+
+    def test_the_std_thread_is_named_once(self):
+        found = self.kinds("#include <cstdio>\nusing namespace std;\nint main() { std::thread t; return 0; }\n")
+        self.assertEqual(found, [("threads", 3)])
+
+    def test_a_thread_in_a_comment_or_a_string_is_not_a_thread(self):
+        source = ('// thread t;\n#include <cstdio>\nusing namespace std;\nint main() { const char* s = "async(f)"; return s[0] == 0; }\n')
+        self.assertEqual(self.kinds(source), [])
+
+
 @unittest.skipUnless(HAVE_TOOLS, "g++ and gdb are required for the C++ tracer tests")
 class Supported(unittest.TestCase):
     def test_linked_list_swap(self):
