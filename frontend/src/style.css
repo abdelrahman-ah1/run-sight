@@ -121,6 +121,8 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; list-style:none; }
 .structures { margin-bottom:16px; min-width:0; }
 .structure-scroll { overflow:auto; padding-bottom:6px; max-width:100%; cursor:grab; touch-action:pan-x pan-y; }
+/* Real height for the drawing, and a height of its own: nothing else on the page can change it. */
+.structure-scroll { height:clamp(300px, 56vh, 880px); }
 .structure-scroll svg { display:block; max-width:none; }
 .vnode { transition:transform .35s ease; }
 .value-node { transition:transform .35s ease; }
@@ -247,10 +249,10 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
   .col-left .source-panel { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
   .col-left .source { flex:1 1 auto; min-height:0; max-height:none; }
   .col-left .output { flex:none; }
-  .col-right .structures { flex:1 1 68%; min-height:0; overflow:auto; margin-bottom:0; }
-  .col-right .tabs-panel { flex:1 1 30%; }
+  /* The diagram keeps its own size whatever else opens: the details panel, the tab strip, the run bar. */
+  .col-right .structures { flex:0 0 auto; min-height:0; margin-bottom:0; }
+  .col-right .tabs-panel { flex:1 1 auto; min-height:0; }
   .col-right.closed .tabs-panel { flex:none; }
-  .col-right.closed .structures { flex:1 1 auto; }
 }
 /* Narrow or short: one column. The diagram comes right after the source (it used to come after "What this step did"
    and the output), and the source is shorter, so the code and the picture are close together. */
@@ -260,6 +262,7 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
   .col-left .source-panel { order:1; } .col-right .structures { order:2; margin-bottom:0; } .col-left .what-changed { order:3; }
   .col-left .output { order:4; margin:0; } .col-right .tabs-panel { order:5; }
   .col-left .source { max-height:min(360px, 35vh); }
+  .structure-scroll { height:clamp(280px, 52vh, 620px); }
   .tabs-panel [role=tabpanel] { max-height:none; }
 }
 
@@ -275,6 +278,16 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .amb-switch button { padding:2px 8px; min-height:28px; font-size:.8rem; border-radius:999px; background:transparent; }
 .amb-switch button[aria-pressed="true"] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
 .structure-scroll:active { cursor:grabbing; }
+/* Fullscreen: the drawing takes the whole window and the code floats over it, where the reader left it. */
+.structures.is-fullscreen { position:fixed; inset:0; z-index:60; margin:0; border-radius:0; display:flex; flex-direction:column; background:var(--panel); }
+.structures.is-fullscreen .structure-scroll { flex:1 1 auto; height:auto; min-height:0; }
+.fs-code { position:fixed; z-index:61; width:min(540px, calc(100vw - 24px)); max-height:62vh; display:flex; flex-direction:column;
+  background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 44px rgba(0,0,0,.45); overflow:hidden; }
+.fs-code-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 8px 5px 12px; cursor:grab; touch-action:none;
+  border-bottom:1px solid var(--panel-line); font:600 12px var(--mono); color:var(--muted); }
+.fs-code-head:active { cursor:grabbing; }
+.fs-code-body { overflow:auto; min-height:0; }
+.fs-code-body .source { max-height:none; border:0; border-radius:0; }
 .card-head { fill:var(--ink); font:600 12px var(--mono); }
 .card-corner { fill:var(--muted); font:400 10px var(--mono); }
 .card-label { fill:var(--muted); font:11px var(--mono); }
