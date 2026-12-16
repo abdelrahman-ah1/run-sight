@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { Trace } from '../types';
 import { usePlayback } from '../usePlayback';
+import { useStepLink } from '../useStepLink';
 import { eventMeaning, limitText, nullWordOf, outputAt, statusMeaning } from '../replay';
 import { Controls } from './Controls';
 import { Source } from './Source';
@@ -34,13 +35,17 @@ const TABS: { id: TabId; label: string }[] = [
 interface Props {
   simple?: boolean; trace: Trace; breakpoints: ReadonlySet<number>; onToggleBreakpoint: (line: number) => void; watches: string[];
   onAddWatch: (text: string) => string | null; onRemoveWatch: (text: string) => void; title?: ReactNode; notes?: ReactNode
+  /** A shared recording: the reader can copy a link that opens it at the step they are on. */
+  stepLink?: boolean
 }
-export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes }: Props) {
+export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint, watches, onAddWatch, onRemoveWatch, title, notes, stepLink = false }: Props) {
   // Built once per trace; stops are recomputed only when the chosen lines change.
   const lineIndex = useMemo(() => buildLineIndex(trace.events), [trace]);
   const stops = useMemo(() => stopIndexes(lineIndex, breakpoints), [lineIndex, breakpoints]);
   const unreached = useMemo(() => unreachedLines(lineIndex, breakpoints), [lineIndex, breakpoints]);
   const p = usePlayback(trace.events.length, stops), event = trace.events[p.index];
+  // Feature B: #step=12 in the address bar opens here at step 12, and stepping keeps the hash on the step.
+  useStepLink(p.index, trace.events.length, p.seek);
   const scenes = useMemo(() => sceneCache(trace), [trace]);
   const calls = useMemo(() => buildCallTree(trace.events), [trace]);
   // A function that calls itself: the call tree is the most telling panel, so it opens first (after Findings).
@@ -137,7 +142,7 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
       capture does not guarantee a complete heap.</Info>
     <small>{trace.runtime.implementation} {trace.runtime.version}{trace.error ? ` · ${trace.error.type}${trace.error.line ? ` on line ${trace.error.line}` : ''}` : ''}</small></div>
     <div className="sticky-bar">
-      <Controls playback={p} count={trace.events.length} stops={stops} events={trace.events}/>
+      <Controls playback={p} count={trace.events.length} stops={stops} events={trace.events} stepLink={stepLink}/>
       {/* The shortcuts button sits beside the note, not in it: Simple view hides the note but keeps the button. */}
       <div className="note-row"><p className="hint breakpoint-note" data-testid="breakpoint-note">{breakpoints.size
         ? `Breakpoints: line ${[...breakpoints].sort((a, b) => a - b).join(', ')}. Play stops before each one runs.${unreached.length
