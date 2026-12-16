@@ -470,7 +470,7 @@ h2 .info { margin-left:6px; }
 .example-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
 .example-card { display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:6px; padding:18px; min-height:168px; border-radius:16px; background:var(--panel); border-color:var(--panel-line); }
 .example-card b { font-size:15px; font-weight:600; color:var(--ink); margin-top:8px; }
-.example-card .card-what { color:var(--muted); font-size:13px; line-height:1.5; }
+.example-card .card-what { color:var(--muted); font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
 .example-card:hover:not(:disabled) { border-color:color-mix(in srgb, var(--ink) 30%, var(--line)); background:color-mix(in srgb, var(--ink) 3%, var(--panel)); }
 .card-lang { margin-top:auto; padding-top:8px; font:500 11px var(--mono); color:var(--muted); }
 .example-art { display:block; overflow:visible; }
@@ -489,7 +489,7 @@ h2 .info { margin-left:6px; }
 .example-art .art-dim-fill { fill:var(--line); stroke:none; }
 main:not([data-loaded]) header { margin-bottom:36px; }
 main:not([data-loaded]) h1, main:not([data-loaded]) .app-title { font-size:clamp(30px,4vw,52px); max-width:760px; }
-main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height:1.6; }
+main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height:1.6; overflow-wrap:anywhere; }
 .code-line.linked { background:color-mix(in srgb, var(--warn) 16%, var(--panel)); box-shadow:inset 3px 0 0 var(--warn); }
 /* UI step 5: the previous value, crossed out, for one step. */
 .old-val, .cell-old, .value-old { text-decoration:line-through; fill:var(--muted); opacity:.85; }
