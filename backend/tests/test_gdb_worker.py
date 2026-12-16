@@ -104,6 +104,31 @@ class ContainerLength(unittest.TestCase):
             worker = load(directory)
             self.assertEqual(worker.container_length(object(), 40), 40)
 
+    def test_a_printer_without_a_size_is_counted_through_its_children(self):
+        # libstdc++'s vector printer has no size(), so the length comes from walking what it would draw.
+        with tempfile.TemporaryDirectory() as directory:
+            worker = load(directory)
+
+            class Printer:
+                def children(self):
+                    for i in range(100):
+                        yield str(i), i
+
+            self.assertEqual(worker.container_length(Printer(), 40), 100)
+
+    def test_counting_stops_at_the_ceiling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            worker = load(directory)
+
+            class Endless:
+                def children(self):
+                    i = 0
+                    while True:
+                        yield str(i), i
+                        i += 1
+
+            self.assertEqual(worker.container_length(Endless(), 40), worker.LENGTH_COUNT_CEILING)
+
     def test_a_printer_that_raises_leaves_the_number_captured(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = load(directory)
