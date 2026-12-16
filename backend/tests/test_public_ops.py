@@ -349,6 +349,32 @@ class Pieces(unittest.TestCase):
                           't_bucket{language="cpp",le="+Inf"} 3', 't_sum{language="cpp"} 3.550000', 't_count{language="cpp"} 3'])
 
 
+class CookieTable(unittest.TestCase):
+    """The cookies page counts its own table, and the count has to match: a reader who opens their browser's cookies has
+    to find what the page said. Three Microsoft names are set on both clarity.ms and bing.com, so six names come to nine
+    cookies."""
+
+    def page(self):
+        return (ROOT / "backend" / "pages" / "cookies.html").read_text(encoding="utf-8")
+
+    def rows(self):
+        """(cookie, the domains it is set on): a row with no domain is set on this site."""
+        return [(name, sorted(set(re.findall(r"<code>([^<]+)</code>", set_by))))
+                for name, set_by in re.findall(r'<td><code>(\w+)</code></td><td data-label="Set by">(.*?)</td>', self.page())]
+
+    def test_the_microsoft_cookie_count_matches_the_table(self):
+        cookies = {name: domains for name, domains in self.rows() if domains}
+        self.assertEqual(len(cookies), 6, cookies)
+        self.assertEqual(sum(1 for domains in cookies.values() if len(domains) == 2), 3, cookies)
+        self.assertEqual(sum(len(domains) for domains in cookies.values()), 9, cookies)
+        self.assertIn("three of those appear on both", self.page())
+        self.assertIn("nine Microsoft cookies from six names", self.page())
+
+    def test_five_of_them_are_set_on_this_site(self):
+        first_party = [name for name, domains in self.rows() if not domains]
+        self.assertEqual(first_party, ["codeviz_visitor", "_ga", "_ga_XQWE0R0039", "_clck", "_clsk"])
+        self.assertIn("Five of these are set on this site", self.page())
+
+
 if __name__ == "__main__":
     unittest.main()
-
