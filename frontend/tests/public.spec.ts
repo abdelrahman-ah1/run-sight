@@ -107,7 +107,8 @@ test('a public server: the visitor check, a policy that blocks nothing the page 
   await page.getByTestId('hosted-note').getByRole('link', { name: 'Privacy' }).click();
   await expect(page.getByRole('heading', { name: 'Privacy', level: 1 })).toBeVisible();
   await expect(page.getByRole('link', { name: 'help@example.org' })).toHaveAttribute('href', 'mailto:help@example.org');
-  await page.getByRole('link', { name: 'Terms' }).click();
+  // exact: the footer's acceptance line links "terms of use" to the same page, and both names contain "Terms".
+  await page.getByRole('link', { name: 'Terms', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Terms of use', level: 1 })).toBeVisible();
 });
 
@@ -120,4 +121,43 @@ test('a failed visitor check says what to do, and runs nothing', async ({ page, 
   await record(page, 'python', 'x = 1\n');
   await expect(page.getByTestId('run-error')).toContainText('The browser check did not pass. Reload the page to try again.');
   await expect(page.locator('.run-status')).toHaveCount(0);                     // no recording opened
+});
+
+// The embed page under the policy a public server actually sends it: the brand mark is this site's own file, so the embed
+// policy has to let it load, and the page has to stay frameable and free of analytics. No real recording is needed: the
+// bar and its mark are drawn before the trace is asked for, so an expired link still says whose recording it is.
+test('the embed page: the brand mark loads under the embed policy, the page stays frameable, and nothing is tracked', async ({ page, browserName }) => {
+  test.skip(!base, `needs the built page and a working sandbox${log ? `: ${log.trim().split('\n').pop()}` : ''}`);
+  test.skip(browserName !== 'chromium', 'one engine is enough for the server side');
+  const id = 'C'.repeat(22);
+  const marks: number[] = [], outside: string[] = [];
+  page.on('response', (r) => { if (/\/brand\/runsight-logo(-dark)?\.svg$/.test(r.url())) marks.push(r.status()); });
+  page.on('request', (r) => { if (!r.url().startsWith(base)) outside.push(r.url()); });
+  await page.addInitScript(() => {
+    (window as unknown as { cspViolations: string[] }).cspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) =>
+      (window as unknown as { cspViolations: string[] }).cspViolations.push(`${e.violatedDirective} ${e.blockedURI}`));
+  });
+
+  // What the embed is served with: the image is this site's own, any site may frame the page, no analytics host is named.
+  const headers = (await page.request.get(`${base}/embed/${id}`)).headers();
+  const csp = headers['content-security-policy'];
+  expect(csp).toContain("img-src 'self'");
+  expect(csp).toContain('frame-ancestors *');
+  expect(csp).not.toMatch(/clarity|googletagmanager|google-analytics|doubleclick/);
+  expect(headers['x-frame-options']).toBeUndefined();
+
+  await page.goto(`${base}/embed/${id}`);
+  const mark = page.getByTestId('embed-brand-logo');
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute('alt', 'RunSight');
+  await expect(mark).toHaveAttribute('src', /^\/brand\/runsight-logo(-dark)?\.svg$/);
+  // Decoded, not merely declared in the markup: an image the policy blocked never gets a natural width.
+  expect(await mark.evaluate((img: HTMLImageElement) => img.complete)).toBe(true);
+  expect(await mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  expect(await mark.evaluate((img: HTMLImageElement) => img.naturalHeight)).toBeGreaterThan(0);
+  expect(marks).toEqual([200]);
+  expect(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations)).toEqual([]);
+  expect(outside).toEqual([]);
+  expect((await page.context().cookies()).filter((c) => c.name === 'codeviz_visitor')).toEqual([]);
 });
