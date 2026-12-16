@@ -1145,6 +1145,19 @@ def metrics(request: Request):
 
 PAGES_DIR = ROOT / "backend" / "pages"
 
+# Using the site means accepting its three documents, and every page the server writes says so in one line in its footer.
+# The app draws the same sentence in its own footer (frontend/src/App.tsx) for the pages React builds.
+ACCEPTANCE = ('By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> '
+              'and the <a href="/cookies">cookies page</a>.')
+
+
+def with_acceptance(page: str) -> str:
+    """The acceptance line, last in the page's own footer, so it takes that footer's size and colour.
+
+    The policy pages, the learn pages and the 404 page all end with the same footer element, so one insertion here keeps
+    the sentence out of eight copies of the markup; a page without a footer is left alone."""
+    return page.replace("</footer>", f"<br>{ACCEPTANCE}</footer>", 1)
+
 
 def policy_page(name):
     text = (PAGES_DIR / f"{name}.html").read_text(encoding="utf-8")
@@ -1157,7 +1170,7 @@ def policy_page(name):
                        ("share_days", f"{SHARE_DAYS:g}"), ("share_visitor_mb", f"{SHARE_VISITOR_BYTES / 1048576:g}"),
                        ("error_reports", reports)):
         text = text.replace("{{" + key + "}}", value)
-    return HTMLResponse(text, headers={"cache-control": "no-cache"})
+    return HTMLResponse(with_acceptance(text), headers={"cache-control": "no-cache"})
 
 
 LEARN_DIR = PAGES_DIR / "learn"
@@ -1185,7 +1198,7 @@ if PUBLIC:
         page = LEARN_DIR / f"{slug}.html"
         if not page.is_file():
             return JSONResponse({"detail": "Not Found"}, status_code=404)
-        return HTMLResponse(page.read_text(encoding="utf-8"), headers={"cache-control": "no-cache"})
+        return HTMLResponse(with_acceptance(page.read_text(encoding="utf-8")), headers={"cache-control": "no-cache"})
 
 
 # What a visitor without JavaScript, and a crawler that does not run it, should still read on the first screen: the
@@ -1202,6 +1215,7 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 </nav>
 <p class="rs-version">RunSight v1.2 &middot; Built by <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer">Abdelrahman Ahmed Abdelazeez</a> &middot; Trace v1.0 (Python and C++) &middot; Sandboxed execution + file-based replay &middot; Breakpoints and watches read recorded events &middot; Source and output are displayed as text</p>
 <p class="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>
+<p class="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</p>
 </div>
 <style>
 .rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
@@ -1224,6 +1238,8 @@ HOME_INTRO = """<section id="intro" class="rs-intro">
 .rs-version a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:2px; }
 .rs-copyright { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
 .rs-copyright a { color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:2px; }
+.rs-acceptance { margin:8px 0 0; color:var(--muted); font-size:11px; line-height:1.5; }
+.rs-acceptance a { color:var(--accent); font-weight:500; text-decoration:underline; text-underline-offset:2px; }
 @media (max-width:640px) { .rs-intro { padding:24px 14px 32px; } .rs-intro-inner { padding:22px 18px 26px; border-radius:14px; } }
 </style>
 </section>
@@ -1265,7 +1281,7 @@ if PUBLIC and (STATIC_DIR / "index.html").is_file():
         return HTMLResponse(path.read_text(encoding="utf-8"), headers={"cache-control": "no-cache", "x-robots-tag": "noindex"})
 
 
-NOT_FOUND_HTML = (PAGES_DIR / "404.html").read_text(encoding="utf-8")
+NOT_FOUND_HTML = with_acceptance((PAGES_DIR / "404.html").read_text(encoding="utf-8"))
 # A miss on one of these is not a page: a missing script or brand file should stay a bare 404, and an unknown API path
 # must answer in JSON rather than with the site's HTML.
 NOT_A_PAGE = ("/api/", "/assets/", "/brand/", "/examples/")

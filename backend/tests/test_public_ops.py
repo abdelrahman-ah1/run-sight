@@ -275,6 +275,26 @@ class PublicOps(unittest.TestCase):
             self.assertTrue(headers["content-type"].startswith("application/json"), missing)
 
 
+    def test_every_page_the_server_writes_says_what_using_it_means(self):
+        # One sentence in the footer, linking the three documents it names: the policy pages, the learn pages, the first
+        # screen and the 404 page all carry it, and the app draws the same one for the pages React builds.
+        # The first screen is served from a page with a body, because that is where the server appends its own text
+        # (and the footer line with it); the other pages carry the line in their own footer.
+        static = Path(tempfile.mkdtemp(prefix="codeviz-acceptance-")) / "dist"
+        static.mkdir()
+        (static / "index.html").write_text('<!doctype html><html><body><div id="root"></div></body></html>', encoding="utf-8")
+        (static / "embed.html").write_text('<!doctype html><title>RunSight | Shared recording</title>', encoding="utf-8")
+        s = self.server(CODEVIZ_STATIC=str(static))
+        for path, expected in (("/", 200), ("/terms", 200), ("/privacy", 200), ("/cookies", 200),
+                               ("/learn/aliasing", 200), ("/no-such-page", 404)):
+            status, _, raw = s.get(path)
+            page = raw.decode()
+            self.assertEqual(status, expected, path)
+            self.assertIn("By using RunSight you accept the", page, path)
+            for href in ("/terms", "/privacy", "/cookies"):
+                self.assertIn(f'<a href="{href}">', page, path)
+
+
 class Pieces(unittest.TestCase):
     def test_error_reports_keep_nothing_a_visitor_sent(self):
         event = {"request": {"method": "POST", "url": "https://site/api/trace?x=1", "data": {"source": "secret code"},
@@ -331,3 +351,4 @@ class Pieces(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

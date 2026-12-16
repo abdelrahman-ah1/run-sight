@@ -110,6 +110,7 @@ pre { background:var(--bg); padding:12px; border-radius:8px; margin:0; white-spa
 footer { color:var(--muted); font-size:11px; border-top:1px solid var(--line); margin-top:24px; padding-top:16px; }
 footer a { color:var(--accent); font-weight:600; text-decoration:underline; text-underline-offset:2px; }
 .rs-copyright { display:block; margin-top:6px; }
+.rs-acceptance { display:block; margin-top:6px; }
 @media(max-width:600px) { main { padding:20px 14px; } header { align-items:flex-start; flex-direction:column; } .controls { gap:12px; } .timeline { flex-basis:100%; } .example-label { align-items:flex-start; flex-direction:column; } .example-label select { max-width:100%; } .loader { gap:14px; } .run-status { align-items:flex-start; flex-direction:column; } .run-status small { margin-left:0; } .control-buttons button { padding-inline:10px; } }
 @media(prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; animation:none!important; transition:none!important; } }
 
@@ -702,7 +703,10 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 /* Feature 5: embed page. A compact bar with the full-view link takes the place of the page header. */
 .embed-bar { display:flex; align-items:center; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; margin-bottom:12px; }
 .embed-bar a { color:var(--accent); font-size:13px; font-weight:500; }
-
+/* The brand mark in that one bar: the same wordmark the page header uses, small enough to sit beside the label and to
+   keep the bar to one row at a normal iframe width. It is the only image the embed page loads. */
+.embed-brand { display:inline-flex; align-items:center; gap:10px; min-width:0; }
+.embed-brand-logo { display:block; height:24px; width:auto; }
 
 /* Share links: the visitor-cap confirmation. Two buttons that wrap at 360px, and a warning that reads as one line. */
 .share-confirm { border:1px solid var(--panel-line); border-radius:12px; background:var(--panel); padding:10px 12px; }
