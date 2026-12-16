@@ -190,7 +190,7 @@ class StoreRules(unittest.TestCase):
         with self.assertRaises(shares.ShareError) as caught:
             store.save(blob, owner="A")
         self.assertEqual((caught.exception.status, caught.exception.code), (429, "visitor_full"))
-        self.assertIn("Delete one of your links", caught.exception.message)
+        self.assertIn("Sharing this needs your earliest link deleted first", caught.exception.message)
 
     def test_delete_with_the_right_token_removes_the_link(self):
         saved = self.store.save(gz())
