@@ -127,7 +127,8 @@ export function postRun(path: string, body: unknown, signal?: AbortSignal): Prom
   return withVisitor(() => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, signal, body: JSON.stringify(body) }), signal);
 }
 
-/** POST a gzipped trace for a share link. The server checks the gzip and stores it for CODEVIZ_SHARE_DAYS. */
-export function postGzip(path: string, body: Blob, signal?: AbortSignal): Promise<Response> {
-  return withVisitor(() => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' }, signal, body }), signal);
+/** POST a gzipped trace for a share link. The server checks the gzip and stores it for CODEVIZ_SHARE_DAYS.
+ *  `extra` carries the one header the visitor-cap confirmation needs. */
+export function postGzip(path: string, body: Blob, signal?: AbortSignal, extra?: Record<string, string>): Promise<Response> {
+  return withVisitor(() => fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', ...(extra ?? {}) }, signal, body }), signal);
 }
