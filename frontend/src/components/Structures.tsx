@@ -241,14 +241,14 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
         <button type="button" aria-label="Zoom out" onClick={() => setZ(zoom / 1.25)}>−</button><output data-testid="zoom-level">{Math.round(zoom * 100)}%</output>
         <button type="button" aria-label="Zoom in" onClick={() => setZ(zoom * 1.25)}>+</button>
+        {onToggleFullscreen && <button type="button" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
+          title={fullscreen ? 'Back to the page (Esc)' : 'Fill the window with the drawing, with the code floating over it'}
+          onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>}
         <button type="button" aria-pressed={showVars} data-testid="toggle-vars" title="Show or hide the stack frames and their arrows"
           onClick={() => setShowVars(!showVars)}>Variables</button>
         <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
           onClick={() => setStructView(!structView)}>Structure view</button>
-        <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button>
-        {onToggleFullscreen && <button type="button" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
-          title={fullscreen ? 'Back to the page (Esc)' : 'Fill the window with the drawing, with the code floating over it'}
-          onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>}</div></div>
+        <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button></div></div>
     {/* A uniform rectangle that could be a grid or a graph: the reader picks, per structure. Default is the grid. */}
     {!structScene && ambiguous.length > 0 && onGraphChoice && <div className="structure-choice" role="group" aria-label="How to draw this structure">
       {ambiguous.map((a) => {
