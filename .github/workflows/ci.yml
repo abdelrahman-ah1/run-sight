@@ -3,6 +3,12 @@
 # plus the Docker image deployed the way a server runs it.
 name: ci
 on: [push, pull_request]
+# One run per ref: a newer commit on the same branch cancels the run for the older one, so a burst of commits does not
+# leave a stack of runs racing each other. main is exempt on purpose: a cancelled post-merge run would hide a real
+# failure there, and main only moves when someone merges.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   checks:
     runs-on: ubuntu-24.04
