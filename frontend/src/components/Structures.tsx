@@ -4,6 +4,7 @@ import { CARD, GEOM, REC, arrayOmitted, cardRows, portY, cellCentre, accessTarge
   linkFieldsByType, linkPath, recGeom, graphSpec, vertexCutOff, vertexDisplay, vertexEdges } from '../structures';
 import type { Link, Scene } from '../structures';
 import type { Value } from '../types';
+import { Icon, ICONS } from './Controls';
 import { FRAMES_W, FramesColumn, HEAP_TOP, layoutFrames } from './Frames';
 import { indexMarks } from '../indexmarks';
 import { buildStructureScene, structureDecision } from '../structureview';
@@ -241,9 +242,11 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
         <button type="button" aria-label="Zoom out" onClick={() => setZ(zoom / 1.25)}>−</button><output data-testid="zoom-level">{Math.round(zoom * 100)}%</output>
         <button type="button" aria-label="Zoom in" onClick={() => setZ(zoom * 1.25)}>+</button>
-        {onToggleFullscreen && <button type="button" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
-          title={fullscreen ? 'Back to the page (Esc)' : 'Fill the window with the drawing, with the code floating over it'}
-          onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>}
+        {/* An icon, not a word: the same button expands and compresses, and its accessible name says which it will do.
+            Escape is named in the tooltip and on the floating window's own Close button. */}
+        {onToggleFullscreen && <button type="button" className="icon-button zoom-icon" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
+          aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} title={fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen: fill the window with the drawing, with the code over it (Esc leaves)'}
+          onClick={onToggleFullscreen}><Icon d={fullscreen ? ICONS.compress : ICONS.expand}/></button>}
         <button type="button" aria-pressed={showVars} data-testid="toggle-vars" title="Show or hide the stack frames and their arrows"
           onClick={() => setShowVars(!showVars)}>Variables</button>
         <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
