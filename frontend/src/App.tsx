@@ -354,7 +354,11 @@ export function App() {
   };
   return <main data-theme={dark ? 'dark' : 'light'} data-detail={simple ? 'simple' : 'full'} data-loaded={trace ? '' : undefined}><div className="app-shell">
     {EMBED ? <div className="embed-bar" data-testid="embed-bar">
-      <span className="brand-note">Shared recording</span>
+      <span className="embed-brand">
+        <img className="embed-brand-logo" src={dark ? LOGO.dark : LOGO.light} alt="RunSight" width={320} height={80}
+          data-testid="embed-brand-logo"/>
+        <span className="brand-note">Shared recording</span>
+      </span>
       <a href={`/s/${encodeURIComponent(SHARED_ID ?? '')}`} data-testid="full-view-link">Open full view</a>
     </div> : <header>
       <div>
@@ -429,5 +433,5 @@ export function App() {
         </div>}
       </> : undefined}/>
     </> : null}</div>
-    {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span></footer>}</div></main>;
+    {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span><span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span></footer>}</div></main>;
 }
