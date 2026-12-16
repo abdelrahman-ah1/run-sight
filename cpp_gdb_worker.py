@@ -11,6 +11,7 @@ separate run (see cpp_trace.py). Every number in a snapshot is read from the sto
 """
 import errno
 import bisect
+import codecs
 import json
 import math
 import os
@@ -333,6 +334,20 @@ def printer_for(val):
         return gdb.default_visualizer(val)
     except gdb.error:
         return None
+
+
+def container_length(pr, captured: int) -> int:
+    """How many items the container really holds. libstdc++'s printers know (size()), so a capture cut at MAX_ITEMS still
+    reports the true length instead of captured+1; a printer that cannot say leaves the number of items captured, which
+    with `truncated` set still draws as "more than this"."""
+    for name in ("size", "length"):
+        fn = getattr(pr, name, None)
+        if callable(fn):
+            try:
+                return int(fn())
+            except Exception:
+                continue
+    return captured
 
 
 LIB_MAPS = {"std::map", "std::unordered_map", "std::multimap"}
@@ -885,7 +900,7 @@ class Encoder:
                     kids.append(child)
                 node["type"], node["element_type"] = base_name, first_template_arg(tname[len(base_name) + 1:-1])
                 node["items"] = [self.value(c, depth) for c in kids]
-                node["length"] = len(kids) if not node.get("truncated") else len(kids) + 1
+                node["length"] = container_length(printer_for(inner), len(kids)) if node.get("truncated") else len(kids)
                 if iname == "std::vector" and self.vector_uninitialised(inner, node["items"]):
                     # On the declaration line the adaptor's bytes are stale: an empty container is the honest picture.
                     node["items"], node["length"] = [], 0
@@ -930,7 +945,7 @@ class Encoder:
                     children.append(child)
                 node["type"], node["element_type"] = "std::vector", tname[len("std::vector<"):-1]
                 node["items"] = [self.value(c, depth) for c in children]
-                node["length"] = len(children) if not node.get("truncated") else len(children) + 1
+                node["length"] = container_length(printer_for(val), len(children)) if node.get("truncated") else len(children)
                 if self.vector_uninitialised(val, node["items"]):
                     # Not constructed yet (the stop is on its declaration line): its three pointers are stale stack bytes,
                     # and drawing the cells they happen to point at would invent contents. An empty vector is the honest picture.
@@ -1283,6 +1298,10 @@ class Streams:
     def __init__(self):
         self.pos = {"stdout": 0, "stderr": 0}
         self.text = {"stdout": "", "stderr": ""}
+        # One decoder per stream, kept across reads: a read can end in the middle of a UTF-8 character, and decoding
+        # each piece on its own turned the two halves into two U+FFFD. The decoder holds the half until the next read
+        # completes it.
+        self.decoders = {name: codecs.getincrementaldecoder("utf-8")("replace") for name in ("stdout", "stderr")}
         self.files = {}          # opened once: this runs at every step
 
     def poll(self):
@@ -1296,7 +1315,7 @@ class Streams:
             except OSError:
                 continue
             self.pos[name] += len(data)
-            self.text[name] += data.decode("utf-8", "replace")
+            self.text[name] += self.decoders[name].decode(data)
             if len(self.text[name]) > MAX_OUT:
                 self.text[name] = self.text[name][:MAX_OUT]
                 raise Stop("output_limit")
