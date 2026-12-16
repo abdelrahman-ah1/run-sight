@@ -453,7 +453,7 @@ export function App() {
       {SHARED_ID && !EMBED && <p className="hint" data-testid="share-notice">{shareNotice}</p>}
       {/* The recording's name and Save or share lead the replay's status bar; the notes about it follow, when there are any. */}
       <Replay trace={trace} key={loaded} simple={simple} breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint}
-        watches={watches} onAddWatch={addWatch} onRemoveWatch={removeWatch} title={
+        watches={watches} onAddWatch={addWatch} onRemoveWatch={removeWatch} stepLink={!!SHARED_ID && !EMBED} deepLink={!!SHARED_ID || !!embedded} title={
         <span className="recording-name"><span className="recording-file">{name}</span>{!embedded && !SHARED_ID && <ExportMenu note={SHARE_NOTICE} actions={[
           ...(serverShare?.enabled ? [{ label: 'Create share link', what: `Make a link to this recording. ${shareLinkNotice(serverShare.days)}`, run: () => void createShareLink() }] : []),
           { label: 'Diagram as PNG', what: 'The whole diagram at full size, as one picture to share.', run: () => void saveDiagram('png') },

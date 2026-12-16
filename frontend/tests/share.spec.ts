@@ -178,7 +178,8 @@ test('/embed/<id> is a minimal replay with no analytics or visitor cookie, a ful
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.reload();
   await expect(page.locator('main')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
+  // A reload keeps the step the reader was on: the address bar carries it (feature B, steplink.spec.ts).
+  await expect(page.getByText(/Step 2 of \d+/).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -82,6 +82,9 @@ main[data-loaded] .subtitle { display:none; }
 .timeline input { width:100%; accent-color:var(--signal); height:20px; margin:2px 0; }
 .speed { font-size:12px; display:flex; gap:6px; align-items:center; color:var(--muted); }
 .timeline-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+/* The step counter and, on a shared recording, the link to this step beside it. */
+.timeline-step { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0; }
+.step-link { white-space:nowrap; font-size:12px; }
 .speed select { min-height:24px; padding:0 4px; font-size:12px; line-height:1.4; }
 .event-status { border:1px solid var(--panel-line); border-radius:12px; padding:12px 16px; display:flex; gap:4px 20px; flex-wrap:wrap; font-size:13px; margin-bottom:16px; }
 .event-status b { color:var(--signal-ink); }
