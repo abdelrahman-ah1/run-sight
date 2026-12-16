@@ -4,6 +4,7 @@ Store tests need no server. API tests start a local-mode server (no sandbox work
 token and share folder. Public-mode cookie/visitor-check coverage is in `PublicShares`, which needs a working
 sandbox like the other public-server tests.
 """
+import asyncio
 import gzip
 import json
 import os
@@ -45,19 +46,29 @@ class StoreRules(unittest.TestCase):
 
     def test_save_and_get_round_trip_with_a_safe_id(self):
         blob = gz()
-        share_id, expires = self.store.save(blob)
-        self.assertRegex(share_id, r"^[A-Za-z0-9_-]{22}$")
-        self.assertEqual(expires, 1000.0 + 30 * 86400)
-        self.assertEqual(self.store.get(share_id), blob)
-        path = self.folder / f"{share_id}.json.gz"
+        saved = self.store.save(blob)
+        self.assertRegex(saved.id, r"^[A-Za-z0-9_-]{22}$")
+        self.assertEqual(saved.expires, 1000.0 + 30 * 86400)
+        self.assertEqual(self.store.get(saved.id), blob)
+        path = self.folder / f"{saved.id}.json.gz"
         self.assertEqual(path.read_bytes(), blob)
         self.assertEqual([p.name for p in self.folder.glob(".tmp-*")], [])   # atomic write leaves no temp file
 
+    def test_the_delete_token_is_kept_as_a_hash_only(self):
+        saved = self.store.save(gz())
+        self.assertGreaterEqual(len(saved.token), 30)
+        sidecar = self.folder / f"{saved.id}.delete"
+        text = sidecar.read_text(encoding="utf-8").strip()
+        self.assertEqual(text, shares.token_hash(saved.token))
+        self.assertNotIn(saved.token, text)                        # the token itself is never on disk
+        self.assertEqual(oct(sidecar.stat().st_mode)[-3:], "600")
+
     def test_bad_ids_never_reach_the_file_system(self):
         blob = gz()
-        share_id, _ = self.store.save(blob)
-        for bad in ("", "../secret", f"{share_id}/x", share_id + "A", "short", "A" * 23, "../" + share_id, "A" * 22):
+        saved = self.store.save(blob)
+        for bad in ("", "../secret", f"{saved.id}/x", saved.id + "A", "short", "A" * 23, "../" + saved.id, "A" * 22):
             self.assertIsNone(self.store.get(bad), bad)
+            self.assertFalse(self.store.delete(bad, saved.token), bad)
 
     def test_missing_share_is_none(self):
         self.assertIsNone(self.store.get("A" * 22))
@@ -65,31 +76,90 @@ class StoreRules(unittest.TestCase):
 
     def test_expiry_is_checked_on_read_and_the_file_is_removed(self):
         blob = gz()
-        share_id, _ = self.store.save(blob)
+        saved = self.store.save(blob)
         self.now[0] += 30 * 86400 - 1
-        self.assertEqual(self.store.get(share_id), blob)             # using it does not renew it
+        self.assertEqual(self.store.get(saved.id), blob)             # using it does not renew it
         self.now[0] += 1
-        self.assertIsNone(self.store.get(share_id))
-        self.assertFalse((self.folder / f"{share_id}.json.gz").exists())
+        self.assertIsNone(self.store.get(saved.id))
+        self.assertFalse((self.folder / f"{saved.id}.json.gz").exists())
+        self.assertFalse((self.folder / f"{saved.id}.delete").exists())
 
-    def test_quota_refuses_new_shares_and_sweep_frees_expired_ones(self):
+    def test_a_full_pool_refuses_and_keeps_every_stored_link(self):
+        """A link someone already sent keeps working until it expires or is deleted: a full pool refuses, never evicts."""
         blob = gz()
-        store = shares.ShareStore(self.folder, days=30, quota_bytes=len(blob) + 5, clock=lambda: self.now[0])
-        first, _ = store.save(blob)
+        store = shares.ShareStore(self.folder, days=30, quota_bytes=len(blob) * 2 + 8, clock=lambda: self.now[0])
+        first = store.save(blob)
+        self.now[0] += 1
+        second = store.save(blob)
+        self.now[0] += 1
         with self.assertRaises(shares.ShareError) as caught:
-            store.save(blob)
+            store.save(blob)                                         # no room: refused, nothing removed
         self.assertEqual((caught.exception.status, caught.exception.code), (507, "shares_full"))
-        self.assertIsNotNone(store.get(first))                       # the first link stays
-        self.now[0] += 30 * 86400
-        store.sweep()
-        second, _ = store.save(blob)                                 # expired space is free again
-        self.assertNotEqual(second, first)
+        self.assertIsNotNone(store.get(first.id))
+        self.assertIsNotNone(store.get(second.id))
+        self.assertTrue((self.folder / f"{first.id}.delete").exists())
+
+    def test_one_upload_larger_than_the_whole_pool_is_refused(self):
+        store = shares.ShareStore(self.folder, days=30, quota_bytes=10, clock=lambda: self.now[0])
+        with self.assertRaises(shares.ShareError) as caught:
+            store.save(gz())
+        self.assertEqual((caught.exception.status, caught.exception.code), (507, "shares_full"))
+
+    def test_a_visitor_over_their_cap_is_refused_and_loses_nothing(self):
+        blob = gz()
+        size = len(blob)
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=size * 2 + 8, clock=lambda: self.now[0])
+        a1 = store.save(blob, owner="A")
+        self.now[0] += 1
+        a2 = store.save(blob, owner="A")
+        self.now[0] += 1
+        b1 = store.save(blob, owner="B")
+        self.now[0] += 1
+        with self.assertRaises(shares.ShareError) as caught:
+            store.save(blob, owner="A")                              # A is at the cap: refused, nothing removed
+        self.assertEqual((caught.exception.status, caught.exception.code), (429, "visitor_full"))
+        for kept in (a1, a2, b1):
+            self.assertIsNotNone(store.get(kept.id))
+        self.assertTrue((self.folder / f"{a1.id}.delete").exists())
+        # Deleting one of its own, the way the page offers, is what makes room.
+        self.assertTrue(store.delete(a1.id, a1.token))
+        self.assertIsNotNone(store.save(blob, owner="A"))
+
+    def test_a_visitor_upload_over_their_whole_cap_is_refused(self):
+        blob = gz()
+        store = shares.ShareStore(self.folder, days=30, per_visitor_bytes=len(blob) - 1, clock=lambda: self.now[0])
+        with self.assertRaises(shares.ShareError) as caught:
+            store.save(blob, owner="A")
+        self.assertEqual((caught.exception.status, caught.exception.code), (429, "visitor_full"))
+        self.assertIn("Delete one of your links", caught.exception.message)
+
+    def test_delete_with_the_right_token_removes_the_link(self):
+        saved = self.store.save(gz())
+        self.assertTrue(self.store.delete(saved.id, saved.token))
+        self.assertIsNone(self.store.get(saved.id))
+        self.assertFalse((self.folder / f"{saved.id}.json.gz").exists())
+        self.assertFalse((self.folder / f"{saved.id}.delete").exists())
+        self.assertFalse(self.store.delete(saved.id, saved.token))   # a second delete changes nothing
+
+    def test_a_wrong_or_missing_token_deletes_nothing(self):
+        one = self.store.save(gz())
+        two = self.store.save(gz())
+        for bad in ("", "x", one.token + "x", two.token, "A" * 43, one.token[:-1]):
+            self.assertFalse(self.store.delete(one.id, bad), bad)
+            self.assertIsNotNone(self.store.get(one.id))
+        self.assertIsNotNone(self.store.get(two.id))
+
+    def test_a_share_without_a_token_file_cannot_be_deleted(self):
+        saved = self.store.save(gz())
+        (self.folder / f"{saved.id}.delete").unlink()
+        self.assertFalse(self.store.delete(saved.id, saved.token))
+        self.assertIsNotNone(self.store.get(saved.id))
 
     def test_sweep_removes_expired_shares_and_old_temp_files(self):
         blob = gz()
-        old, _ = self.store.save(blob)
+        old = self.store.save(blob)
         self.now[0] += 29 * 86400
-        fresh, _ = self.store.save(blob)
+        fresh = self.store.save(blob)
         temp = self.folder / ".tmp-old"
         temp.write_bytes(b"partial")
         os.utime(temp, (self.now[0] - shares.TEMP_AGE - 1, self.now[0] - shares.TEMP_AGE - 1))
@@ -98,8 +168,8 @@ class StoreRules(unittest.TestCase):
         self.assertEqual(result["removed"], 1)
         self.assertEqual(result["entries"], 1)
         self.assertGreater(result["bytes"], 0)
-        self.assertFalse((self.folder / f"{old}.json.gz").exists())
-        self.assertTrue((self.folder / f"{fresh}.json.gz").exists())
+        self.assertFalse((self.folder / f"{old.id}.json.gz").exists())
+        self.assertTrue((self.folder / f"{fresh.id}.json.gz").exists())
         self.assertFalse(temp.exists())
 
     def test_compressed_size_limit(self):
@@ -117,6 +187,12 @@ class StoreRules(unittest.TestCase):
             with self.assertRaises(shares.ShareError) as caught:
                 shares.check_upload(bad)
             self.assertEqual((caught.exception.status, caught.exception.code), (422, "invalid_trace"))
+
+    def test_a_cut_off_gzip_stream_is_a_broken_upload_not_an_oversized_one(self):
+        whole = gz()
+        with self.assertRaises(shares.ShareError) as caught:
+            shares.check_upload(whole[:len(whole) // 2])
+        self.assertEqual((caught.exception.status, caught.exception.code), (422, "invalid_trace"))
 
     def test_unpacked_size_limit_stops_a_small_gzip_bomb(self):
         bomb = gzip.compress(b"a" * 1025)
@@ -136,8 +212,8 @@ class LocalServer:
             self.port = s.getsockname()[1]
         full = dict(os.environ)
         for key in ("CODEVIZ_PUBLIC", "CODEVIZ_SHARE_DIR", "CODEVIZ_SHARE_DAYS", "CODEVIZ_SHARE_QUOTA_MB",
-                    "CODEVIZ_SHARES_PER_VISITOR_HOUR", "CODEVIZ_SHARES_PER_ADDRESS_HOUR", "CODEVIZ_METRICS_TOKEN",
-                    "CODEVIZ_RUN_LOG", "CODEVIZ_TURNSTILE_SITE_KEY", "CODEVIZ_TURNSTILE_SECRET"):
+                    "CODEVIZ_SHARE_VISITOR_MB", "CODEVIZ_SHARES_PER_VISITOR_HOUR", "CODEVIZ_SHARES_PER_ADDRESS_HOUR",
+                    "CODEVIZ_METRICS_TOKEN", "CODEVIZ_RUN_LOG", "CODEVIZ_TURNSTILE_SITE_KEY", "CODEVIZ_TURNSTILE_SECRET"):
             full.pop(key, None)
         full["CODEVIZ_TOKEN_FILE"] = str(Path(self.folder.name) / "token")
         full["CODEVIZ_WARM_WORKERS"] = "0"
@@ -259,14 +335,60 @@ class ShareAPI(unittest.TestCase):
                                    headers={"content-type": "application/json", "content-encoding": "gzip"})
         self.assertEqual((status, json.loads(raw)["error"]["code"]), (413, "too_large"))
 
-    def test_quota_full_refuses_new_links(self):
+    def test_a_full_pool_refuses_a_new_link_and_keeps_the_old_one(self):
         payload = gz()
         quota_mb = (len(payload) + 64) / (1024 * 1024)           # room for one share, not two
         s = self.local(CODEVIZ_SHARE_QUOTA_MB=repr(quota_mb))
-        _, (first, _, _) = s.post_share()
+        _, (first, _, first_raw) = s.post_share()
         self.assertEqual(first, 201)
+        first_id = json.loads(first_raw)["id"]
         _, (second, _, raw) = s.post_share()
         self.assertEqual((second, json.loads(raw)["error"]["code"]), (507, "shares_full"))
+        self.assertEqual(s.request(f"/api/shares/{first_id}")[0], 200)   # the stored link still works
+
+    def test_a_visitor_over_their_own_cap_is_refused_with_its_limit(self):
+        payload = gz()
+        visitor_mb = (len(payload) + 64) / (1024 * 1024)         # room for one link from this browser
+        s = self.local(CODEVIZ_SHARE_VISITOR_MB=repr(visitor_mb))
+        self.assertEqual(s.post_share()[1][0], 201)
+        _, (status, _, raw) = s.post_share()
+        self.assertEqual((status, json.loads(raw)["error"]["code"]), (429, "visitor_full"))
+        self.assertIn("Delete one of your links", json.loads(raw)["error"]["message"])
+
+    def test_one_upload_larger_than_the_pool_is_still_refused(self):
+        payload = gz()
+        s = self.local(CODEVIZ_SHARE_QUOTA_MB=repr(len(payload) / 2 / (1024 * 1024)))
+        _, (status, _, raw) = s.post_share()
+        self.assertEqual((status, json.loads(raw)["error"]["code"]), (507, "shares_full"))
+
+    def test_the_delete_token_removes_a_link_and_nothing_else_can(self):
+        s = self.local()
+        _, (status, _, raw) = s.post_share()
+        self.assertEqual(status, 201)
+        body = json.loads(raw)
+        share_id, token = body["id"], body.get("delete_token", "")
+        self.assertGreaterEqual(len(token), 30)
+        _, (status, _, raw) = s.post_share()
+        other_id = json.loads(raw)["id"]
+
+        def delete(target, value):
+            payload = json.dumps({"token": value}).encode()
+            return s.request(f"/api/shares/{target}/delete", body=payload, headers={"content-type": "application/json"})
+
+        # a wrong token, another link's token, and no token at all leave the link alone and answer the same 404
+        for bad in ("", "x", token + "x"):
+            status, _, raw = delete(share_id, bad)
+            self.assertEqual((status, json.loads(raw)["error"]["code"]), (404, "share_not_found"), bad)
+            self.assertEqual(s.request(f"/api/shares/{share_id}")[0], 200)
+        status, _, raw = delete(other_id, token)                 # one link's token never removes another
+        self.assertEqual(status, 404)
+        self.assertEqual(s.request(f"/api/shares/{other_id}")[0], 200)
+        status, _, raw = delete(share_id, token)
+        self.assertEqual((status, json.loads(raw)), (200, {"deleted": True}))
+        self.assertEqual(s.request(f"/api/shares/{share_id}")[0], 404)
+        self.assertEqual(s.request(f"/api/shares/{other_id}")[0], 200)
+        status, _, raw = delete(share_id, token)                 # a second delete changes nothing
+        self.assertEqual(status, 404)
 
     def test_hourly_creation_limits_for_visitor_and_network(self):
         s = self.local(CODEVIZ_SHARES_PER_VISITOR_HOUR="2", CODEVIZ_SHARES_PER_ADDRESS_HOUR="10")
@@ -304,6 +426,24 @@ class ShareAPI(unittest.TestCase):
         text = raw.decode()
         self.assertIn('codeviz_shares_total{action="create",outcome="ok"} 1', text)
         self.assertIn('codeviz_shares_total{action="read",outcome="ok"} 1', text)
+        # The 500 path too: an unhandled error and an error report name the route, never the id.
+        try:
+            from backend import app as backend
+            from backend import ops as backend_ops
+            from starlette.requests import Request
+        except ImportError as exc:  # pragma: no cover
+            self.skipTest(f"backend dependencies not installed ({exc})")
+        report = backend_ops.scrub_event({"request": {"method": "GET", "url": f"https://runsight.tech/api/shares/{share_id}?x=1"},
+                                          "user": {"id": "someone"}, "extra": {"note": share_id}})
+        self.assertNotIn(share_id, json.dumps(report))
+        self.assertEqual(report["request"]["url"], "https://runsight.tech/api/shares/<id>")
+        scope = {"type": "http", "method": "GET", "path": f"/api/shares/{share_id}", "raw_path": b"", "query_string": b"",
+                 "headers": [], "scheme": "https", "server": ("runsight.tech", 443), "root_path": ""}
+        with self.assertLogs("codeviz.backend", level="ERROR") as caught:
+            answer = asyncio.run(backend.unexpected_error(Request(scope), RuntimeError("boom")))
+        self.assertEqual(answer.status_code, 500)
+        self.assertNotIn(share_id, "\n".join(caught.output))
+        self.assertIn("/api/shares/<id>", "\n".join(caught.output))
 
     def test_policy_page_uses_the_share_retention_setting(self):
         try:
