@@ -79,6 +79,18 @@ class PublicOps(unittest.TestCase):
         self.assertEqual(headers["strict-transport-security"], "max-age=15552000")
         self.assertEqual(headers["cross-origin-opener-policy"], "same-origin")
         self.assertIn("; Secure", s.request("/api/trace", {"source": "x = 1\n", "timeout": 5})[1]["set-cookie"])
+        # Only /embed/ may be framed, and its policy names no analytics host.
+        status, headers, _ = s.get("/embed/AbC123_-AbC123_-AbC123")
+        self.assertEqual(status, 200)
+        self.assertNotIn("x-frame-options", headers)
+        csp = headers["content-security-policy"]
+        self.assertIn("frame-ancestors *", csp)
+        for host in ("clarity", "googletagmanager", "google-analytics", "doubleclick"):
+            self.assertNotIn(host, csp)
+        for path in ("/", "/s/AbC123_-AbC123_-AbC123", "/api/health", "/privacy"):
+            headers = s.get(path)[1]
+            self.assertEqual(headers.get("x-frame-options"), "DENY", path)
+            self.assertIn("frame-ancestors 'none'", headers["content-security-policy"], path)
 
     def test_an_expired_visitor_cookie_is_replaced(self):
         s = self.server(CODEVIZ_VISITOR_DAYS="0.00002")            # under 2 seconds

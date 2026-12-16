@@ -70,6 +70,7 @@ class Metrics:
         self.hits = {}            # (endpoint, language) -> answers from the repeat-run cache
         self.refusals = {}        # (endpoint, language, code) -> runs refused before they started
         self.checks = {}          # outcome -> visitor checks (Turnstile)
+        self.shares = {}          # (action, outcome) -> share links made and read
         self.run_seconds = {}     # language -> Histogram of time spent running
         self.queue_seconds = Histogram(QUEUE_BUCKETS)
         self.running = 0
@@ -94,6 +95,11 @@ class Metrics:
         with self.lock:
             self.checks[outcome] = self.checks.get(outcome, 0) + 1
 
+    def share(self, action, outcome):
+        with self.lock:
+            key = (action, outcome)
+            self.shares[key] = self.shares.get(key, 0) + 1
+
     def change(self, running=0, waiting=0):
         with self.lock:
             self.running += running
@@ -115,6 +121,8 @@ class Metrics:
                    [f"codeviz_refusals_total{_labels(zip(('endpoint', 'language', 'code'), k))} {v}" for k, v in sorted(self.refusals.items())])
             family("codeviz_visitor_checks_total", "counter", "Turnstile checks, by outcome.",
                    [f"codeviz_visitor_checks_total{_labels([('outcome', k)])} {v}" for k, v in sorted(self.checks.items())])
+            family("codeviz_shares_total", "counter", "Share links made and read, by action and outcome.",
+                   [f"codeviz_shares_total{_labels(zip(('action', 'outcome'), k))} {v}" for k, v in sorted(self.shares.items())])
             family("codeviz_run_seconds", "histogram", "Time spent running a program (recording or counting), by language.",
                    [line for language, h in sorted(self.run_seconds.items()) for line in h.lines("codeviz_run_seconds", [("language", language)])])
             family("codeviz_queue_seconds", "histogram", "Time a run waited for a free slot.", self.queue_seconds.lines("codeviz_queue_seconds", []))

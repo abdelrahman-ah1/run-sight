@@ -19,7 +19,7 @@ export async function buildTemplate(root: string): Promise<string> {
   // The page may load nothing, so the brand files become data URLs: the four paths brand.ts points at, read from
   // public/brand/ and inlined as they are.
   const js = outputs.filter((o) => o.type === 'chunk').map((o) => o.code ?? '').join('\n').replace(/<\/script/gi, '<\\/script')
-    .replace(/\.\/brand\/[a-z-]+\.svg/g, (path) => `data:image/svg+xml;base64,${readFileSync(join(root, 'public', path.slice(2))).toString('base64')}`);
+    .replace(/(?:\.\/|\/)brand\/[a-z-]+\.svg/g, (path) => `data:image/svg+xml;base64,${readFileSync(join(root, 'public', path.slice(path.indexOf('brand/')))).toString('base64')}`);
   // The app's bundled fonts are separate files, and the session page may load nothing: drop their @font-face rules so the
   // page falls back to system fonts quietly instead of asking for files its Content-Security-Policy refuses.
   const css = outputs.filter((o) => o.fileName.endsWith('.css')).map((o) => String(o.source)).join('\n')

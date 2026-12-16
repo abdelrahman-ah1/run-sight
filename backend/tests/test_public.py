@@ -38,6 +38,7 @@ class Server:
         static = Path(self.folder.name) / "dist"
         static.mkdir()
         (static / "index.html").write_text("<!doctype html><title>Code Visualizer</title>")
+        (static / "embed.html").write_text("<!doctype html><title>RunSight | Shared recording</title>")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]

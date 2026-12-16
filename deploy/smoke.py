@@ -11,6 +11,7 @@ With the Turnstile check on, a run needs a browser that passed it, so the runs a
 (and the check itself is: a run without it must be refused). Standard library only, so it runs on the server's own
 python3. Exits with 0 when every check passed."""
 import argparse
+import gzip
 import json
 import os
 import subprocess
@@ -23,6 +24,33 @@ PYTHON = 'n = 4\ntotal = 0\nfor i in range(n):\n    total += i\nprint("total", t
 CPP = ('#include <cstdio>\nint main() {\n    int a[3] = {1, 2, 3};\n    int s = 0;\n'
        '    for (int i = 0; i < 3; i++) s += a[i];\n    printf("sum %d\\n", s);\n}\n')
 EXPECTED = {"python": "total 6\n", "cpp": "sum 6\n"}
+
+# Inside the container: the share folder is writable, expired shares are removed on read and the sweep removes them.
+SHARES_IN_CONTAINER = """
+import gzip, json, os, sys, time
+sys.path.insert(0, "/app")
+from backend import shares
+folder = os.environ.get("CODEVIZ_SHARE_DIR", "")
+assert folder, "CODEVIZ_SHARE_DIR is not set"
+days = float(os.environ.get("CODEVIZ_SHARE_DAYS") or 30)
+store = shares.ShareStore(folder, days=days)
+blob = gzip.compress(json.dumps({"schema_version": "codeviz.trace/1.0", "events": []}).encode())
+share_id, _ = store.save(blob)
+assert store.get(share_id) == blob, "share saved but not read back"
+path = os.path.join(folder, share_id + ".json.gz")
+old = time.time() - store.max_age - 60
+os.utime(path, (old, old))
+assert store.get(share_id) is None and not os.path.exists(path), "expired share was not removed on read"
+live_id, _ = store.save(blob)
+dead_id, _ = store.save(blob)
+dead_path = os.path.join(folder, dead_id + ".json.gz")
+os.utime(dead_path, (old, old))
+swept = store.sweep()
+assert swept["removed"] >= 1 and not os.path.exists(dead_path), "sweep kept an expired share"
+assert store.get(live_id) == blob, "sweep removed a live share"
+os.unlink(os.path.join(folder, live_id + ".json.gz"))
+print("share folder writable, expired shares removed on read and by the sweep")
+"""
 
 # Recorded inside the container with the server's own recorders, sandbox on: for a server whose runs need Turnstile.
 IN_CONTAINER = f"""
@@ -56,6 +84,16 @@ def request(url, body=None, headers=None, timeout=60):
             return r.status, r.headers, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.headers, e.read().decode("utf-8", "replace")
+
+
+def request_bytes(url, data, headers=None, timeout=60):
+    """(status, headers, bytes) for a GET or a request with a raw body (a gzip share upload)."""
+    req = urllib.request.Request(url, data=data, headers=headers or {})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.headers, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read()
 
 
 def error_code(text):
@@ -133,6 +171,55 @@ def check_page(base, https):
             print(f"note {path} has no contact address yet: set CODEVIZ_CONTACT in /etc/codeviz/app.env")
 
 
+def check_shares(base, health):
+    """Share links and embeds (feature 5): pages, framing headers, and a stored trace round trip when Turnstile is off."""
+    share = health.get("share") or {}
+    if not check(share.get("enabled") is True, "share links enabled", "CODEVIZ_SHARE_DIR is not set"):
+        return
+    days = share.get("days")
+    check(isinstance(days, (int, float)) and days > 0, "share retention set", f"{days} days")
+    fake = "A" * 22
+    status, _, text = request(base + f"/api/shares/{fake}")
+    check(status == 404 and error_code(text) == "share_not_found", "unknown share id is 404", f"HTTP {status}")
+    status, headers, text = request(base + f"/s/{fake}")
+    csp = headers.get("content-security-policy", "")
+    check(status == 200 and "Shared recording" in text, "shared recording page", f"HTTP {status}")
+    check(headers.get("x-frame-options") == "DENY" and "frame-ancestors 'none'" in csp,
+          "shared page is not frameable", headers.get("x-frame-options", "no X-Frame-Options"))
+    check(headers.get("x-robots-tag") == "noindex", "shared page is noindex")
+    status, headers, text = request(base + f"/embed/{fake}")
+    csp = headers.get("content-security-policy", "")
+    check(status == 200 and "Shared recording" in text, "embed page", f"HTTP {status}")
+    check("x-frame-options" not in headers and "frame-ancestors *" in csp,
+          "embed page is frameable by any site", headers.get("x-frame-options", ""))
+    check(not any(host in csp for host in ("clarity", "googletagmanager", "google-analytics", "doubleclick")),
+          "embed page policy names no analytics host")
+    check("googletagmanager" not in text and "clarity" not in text.lower(), "embed page loads no analytics")
+    check("set-cookie" not in headers, "embed page sets no cookie")
+    check(headers.get("x-robots-tag") == "noindex", "embed page is noindex")
+    if health.get("visitor_check"):
+        print("note share creation needs a browser that passed Turnstile; the share folder is checked inside the container (--container)")
+        return
+    trace = json.dumps({"schema_version": "codeviz.trace/1.0", "status": "ok", "source": PYTHON, "events": []}).encode()
+    status, _, raw = request_bytes(base + "/api/shares", gzip.compress(trace),
+                                   {"content-type": "application/json", "content-encoding": "gzip"})
+    try:
+        answer = json.loads(raw) if status == 201 else {}
+    except ValueError:
+        answer = {}
+    share_id = answer.get("id", "")
+    detail = f"HTTP {status}" if status == 201 else f"HTTP {status}, {error_code(raw.decode('utf-8', 'replace'))}"
+    check(status == 201 and bool(share_id) and answer.get("url") == f"/s/{share_id}"
+          and answer.get("embed_url") == f"/embed/{share_id}" and bool(answer.get("expires_at")),
+          "share link made", detail)
+    if status != 201:
+        return
+    status, headers, stored = request_bytes(base + f"/api/shares/{share_id}", None)
+    check(status == 200 and headers.get("content-encoding") == "gzip"
+          and headers.get("cache-control") == "private, no-store" and headers.get("x-robots-tag") == "noindex"
+          and "set-cookie" not in headers and gzip.decompress(stored) == trace, "share link reads back", f"HTTP {status}")
+
+
 def run(base, language, source):
     body = {"language": language, "source": source, "stdin": "", "max_events": 200}
     started = time.monotonic()
@@ -180,6 +267,10 @@ def check_container(container):
     direct = docker(container, "python3", "-c", IN_CONTAINER, timeout=120)
     if not check(direct.returncode == 0, "Python and C++ recorded inside the image", direct.stdout.strip() or direct.stderr.strip()[-300:]):
         print(direct.stderr[-3000:])
+    share = docker(container, "python3", "-c", SHARES_IN_CONTAINER, timeout=60)
+    if not check(share.returncode == 0, "share storage, expiry and sweep inside the image",
+                 share.stdout.strip() or share.stderr.strip()[-300:]):
+        print(share.stderr[-3000:])
 
 
 def main():
@@ -202,6 +293,7 @@ def main():
     if not args.quick:
         check(set(health.get("paused") or []) == paused, "overload switch", f"paused: {', '.join(health.get('paused') or []) or 'nothing'}")
         check_page(base, args.https)
+        check_shares(base, health)
         check_runs(base, health, paused)
         check_metrics(base)
         if args.container:

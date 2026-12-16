@@ -12,9 +12,11 @@ x-app: &app
     CODEVIZ_TRUSTED_PROXIES: 172.30.89.10
     CODEVIZ_HTTPS: "1"
     CODEVIZ_PAUSE_FILE: /run/codeviz/pause
+    CODEVIZ_SHARE_DIR: /var/lib/codeviz/shares       # share links (feature 5); both copies use the same volume
   volumes:
     - /var/lib/codeviz/control:/run/codeviz:ro       # the overload switch (deploy/pause.sh)
     - builds:/tmp/codeviz-builds-10001                # the C++ builds and their precompiled headers (see the volume at the end)
+    - shares:/var/lib/codeviz/shares                  # share links, kept for CODEVIZ_SHARE_DAYS (default 30)
   read_only: true
   tmpfs:
     - /tmp:size=1g,exec                               # each run's folder, the gdb copies and the precompiled header
@@ -85,3 +87,4 @@ networks:
 # the sources kept there, as the privacy page promises.
 volumes:
   builds:
+  shares:

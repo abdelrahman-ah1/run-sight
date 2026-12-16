@@ -4,8 +4,8 @@
 //
 // An exported session file loads nothing, so the session template replaces these four paths with the files' own bytes
 // as data URLs when it builds (session-template.ts); the paths below are what the served page uses.
-export const LOGO = { light: './brand/runsight-logo.svg', dark: './brand/runsight-logo-dark.svg' } as const;
-export const ICON = { light: './brand/runsight-icon.svg', dark: './brand/runsight-icon-dark.svg' } as const;
+export const LOGO = { light: '/brand/runsight-logo.svg', dark: '/brand/runsight-logo-dark.svg' } as const;
+export const ICON = { light: '/brand/runsight-icon.svg', dark: '/brand/runsight-icon-dark.svg' } as const;
 // The page background of each theme, for the browser's own bar (the same colours as --bg in style.css).
 export const BAR = { light: '#f6f7f9', dark: '#0d0f12' } as const;
 

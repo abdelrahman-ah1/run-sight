@@ -252,6 +252,8 @@ with the default seed were all cache hits and do not count; the load test now pi
 
 ## 12. Gate 2, part 2: the pilot class
 
+See [PILOT_CLASS.md](PILOT_CLASS.md) for the full plan, what to watch during the class, and the feedback form.
+
 - [ ] Choose one course section and agree on a date with the instructor.
 - [ ] A day before the class:
   - Deploy the latest version: `cd /opt/codeviz && sudo deploy/update.sh --pull`.

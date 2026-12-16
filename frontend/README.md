@@ -18,7 +18,7 @@ These sit on top of M4 below; the trace format is unchanged and everything is re
 - **Cost tab and source counts.** Counted from the recording (`cost.ts`, `Cost.tsx`): lines run, calls per function with how many had different arguments, the deepest recursion, lines run inside each function, the lines that ran most, and a note when calls repeat work already done (worded as conditional: saving them is only valid if the function has no side effects). **Counts** in the Source panel shows how many times each line ran before this step, with a heat bar scaled to the busiest line of the run. A recording that stopped early says its counts cover only the recorded part.
 - **Growth estimate** (bottom of the Cost tab, `growth.ts`, `Growth.tsx`). **Scope** picks what the size applies to: *Entire main* reruns the whole program with each size on stdin, which is the default when `readsInput` finds that the source reads its input; *A number in the code* replaces one literal instead. `findSizeLiterals` lists the whole numbers in the source (not in strings or comments), most likely input size first (an argument of a top-level call, such as the 5 in `fib(5)`). **Measure growth** reruns the program through `POST /api/count` with that number replaced by 1, 2, 3, 4, 6, 8 ..., stopping at the first failure, a run over 2.5 s, 24 sizes or 30 s. `fitGrowth` fits every main class to the larger two-thirds of the sizes, constant, log n, √n, n, n log n, n², n³, an exponential with a measured base and n! (fitted in logarithms, since n! passes a double at n = 171), judging them in logarithms; the table under the chart lists each class with the count it predicts at the largest size and how far off that is; it reports a near tie as such, flags sizes that span less than three doublings, and when no curve is within about 15% gives the measured exponent instead.
 - **Predict tab.** Off by default. When started, each step asks one question about the next snapshot; answering shows right or wrong, then **Show the step** moves on (`predict.ts`, `Predict.tsx`). The score lasts for the whole recording, also while the details panel is hidden, and resets when another recording loads. Nothing is stored or sent.
-- **Details tabs.** Heap, Call stack, Call tree, Watch, Cost, Predict and Findings. Picking a tab only selects it; **Hide details** folds the panel away so the diagram gets the room. Reached with Tab, the tabs move with the arrow keys, Home and End.
+- **Details tabs.** Heap, Call stack, Call tree, Watch, Cost, Predict, Ask and Findings. **Ask** answers plain-language questions about the current step from the saved trace alone, with proof steps you can jump to. Picking a tab only selects it; **Hide details** folds the panel away so the diagram gets the room. Reached with Tab, the tabs move with the arrow keys, Home and End.
 - **Keyboard shortcuts.** → / ← step, Shift + → / ← step over / back over, Shift + ↑ step out, Home / End, Space play/pause, **?** shows the list (`shortcuts.ts`). Keys are ignored while typing and on the slider. The diagram and the source scroll with the arrow keys when reached with Tab; after a click on them the keys keep stepping.
 - **ⓘ notes** (`Info.tsx`) hold the longer explanations; click to open, Escape or a click elsewhere closes. Near the right edge of a phone they open leftwards so they stay on screen.
 - **Brand.** The header heads with the RunSight lockup, and the tab icon and the browser's own bar follow the theme the page is showing, including a pick the system does not share (`brand.ts`). The artwork is SVG in `public/brand/`, one file per theme, so the JavaScript carries none of it; an exported session inlines those files, since it may load nothing.
@@ -69,7 +69,7 @@ To run all tests: `npm test` (unit), and `npm run test:ui` (Chrome; it starts bo
 - The file contains the replay app itself plus the recording: the program source, every captured value and the program output. It contains nothing else, no file paths, no credentials. **Whoever receives the file can read all of it**, so share it only when you are happy to share the code and its output. The app says this next to the button and inside the shared view.
 - The file blocks all network access by itself (a Content-Security-Policy with `default-src 'none'`), and the source and output are inserted as text, never as markup.
 - `sample-sessions/12_linked_list_insert.session.html` is a ready-made example. Double-click it to see what a recipient sees.
-- No real share link yet: that needs hosting (open question in plan.md).
+- Share links and embeds came with feature 5; see below.
 
 ## What was new in M3
 
@@ -80,6 +80,14 @@ To run all tests: `npm test` (unit), and `npm run test:ui` (Chrome; it starts bo
 - Dark and light mode, desktop and phone layout. On a narrow screen the diagram scrolls sideways inside its own panel.
 - Five new bundled examples (11 to 15) with their Python in `frontend/programs/`. They are recorded by the repo's own `trace_capture.py` (see `make_examples.py`).
 - The trace format and the M1 files are untouched.
+
+## Share links and embeds (feature 5)
+
+- **Create share link.** When `/api/health` reports `share.enabled` (the public deploy; locally only when `CODEVIZ_SHARE_DIR` is set), **Save or share** has **Create share link**. It gzips the same validated trace text that Export session embeds, posts it to `POST /api/shares`, and shows the link at `/s/<id>` with a **Copy link** button, the expiry date (UTC) and the share notice: the server keeps the source, captured values and output for 30 days, and anyone with the link can read it. It also shows the embed code for `/embed/<id>` (an iframe at a fixed height plus a link to the full view) with a **Copy embed code** button.
+- **Full share view.** `/s/<id>` fetches `GET /api/shares/<id>` once, checks the trace with `parseTrace` and opens the normal replay read-only. The editor, loader, Save/Export menu and editor-change notes are hidden; the header says "Shared recording" and shows the share notice. Missing, expired and unreachable links show a clear message. Loading a share link is a GET only and never retries an upload.
+- **Embed page.** `/embed/<id>` serves the small shell `embed.html` (a second Vite page, same app entry). It hides the header extras, share notice, footer and Save/Export menu, and shows a bar with **Open full view** to `/s/<id>`. It loads no GTM or Clarity scripts and sets no visitor cookie. The server page routes and framing rules are in `backend/README.md`; only `/embed/` may be framed.
+- **Build.** Main app assets load from root `/`, so nested paths work. The offline export template keeps its relative build and still works offline. Share and embed pages are `noindex`.
+- **Tests:** `tests/share.test.ts` and `tests/sharelink.test.ts` cover the helpers; `tests/share.spec.ts` covers creating a link, the `/s/<id>` view with its errors, the embed code and the `/embed/<id>` page (no analytics requests, no visitor cookie, phone width, themes, stepping).
 
 ## Changing the frontend
 
@@ -190,7 +198,7 @@ The last two commands are optional for normal use, required for browser tests. T
 - All seven run statuses, snapshot omissions, opaque values and truncated values remain visible. `complete` does not mean every value was captured.
 - Empty recordings, one-event recordings and partial captures are supported. Broken/missing fields or references get a field-specific error; the previous valid recording is kept.
 - Reader limits: 20 MiB and 10,000 events. The exact documented schema 1.0 is supported. Future minor versions require a compatibility review rather than silently guessing.
-- No editor, tracing API, backend, breakpoints, watch expressions, hosted runner or share link. Those are later milestones. Export exists as of M3.5.
+- No editor, tracing API, backend, breakpoints, watch expressions or hosted runner. Those are later milestones. Export exists as of M3.5; share links and embeds as feature 5.
 
 The M1 runner is only for trusted local programs, not a sandbox. Replay cannot undo side effects from the original run. Do not run strangers' source or expose the runner on the internet.
 

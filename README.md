@@ -44,7 +44,7 @@ The design in four points (the full version, with the reasons and the alternativ
 - **Time complexity of main** (in the Cost tab): read from the code, not from a run: the loops that nest, each one's bound in terms of the input size, and the recursion with how fast its argument shrinks, line by line, with the class being the largest. The counts of this recording are shown against it, and a bound that depends on the data is refused with the line instead of guessed. Python and C++. The C++ reader covers loops, nesting, input size and typed STL calls; it refuses recursion and calls to the program's own functions with the line.
 - **How the work grows** (in the Cost tab): choose the **scope** (the **entire main**, rerun at each size with that size given to it as input, or a **number in the code**, replaced at each size) and press **Measure growth**. The program runs again at sizes 1, 2, 3, 4, 6, 8 ... in a fast counting mode that records nothing, and the result is a chart, a table and the closest curve (constant, log n, √n, n, n log n, n², n³, exponential with its measured base, or n!). It says when it cannot tell two curves apart or when none fits, and lists every class it tried with how far off each one is. Python and C++ (counted with gcov). It reruns your program, so use it only on programs that are safe to rerun.
 - **Start at line** (beside the limits, before you record): record only from the first time a chosen line is about to run. Everything before it runs at full speed, unrecorded, so a long set-up loop no longer uses up the event limit, and the first step shows the state it left. Python and C++.
-- **Details tabs**: Heap, Call stack, Call tree, Cost, Watch, **Predict** (guess the next step before you see it, with a running score kept for the whole recording) and Findings (crashes, sanitizer reports, limits).
+- **Details tabs**: Heap, Call stack, Call tree, Cost, Watch, **Predict** (guess the next step before you see it, with a running score kept for the whole recording), **Ask** (ask why a value, shared object, error, return or freed node looks this way, with the trace steps that prove it) and Findings (crashes, sanitizer reports, limits).
 - **ⓘ notes** keep longer explanations out of the way until asked for; on the first screen, **example cards** (each with a small drawing of its idea) open a recording instantly without the backend.
 - **Growth on a log scale**: once the counts span more than a hundredfold the growth chart switches to a log scale, where an exponential is a straight line; **Log scale** switches it back.
 
@@ -68,6 +68,14 @@ npm run dev        # open http://127.0.0.1:5173
 ```
 
 Then follow `docs/DEMO.md`: four short demos (aliasing, a linked list with a breakpoint, your own program with a watch, a C++ memory bug), each with what you should see.
+
+## Share links and embeds
+
+On the public site, **Save or share → Create share link** stores a compressed copy of the recording on the server for
+30 days by default and gives a full view at `/s/<id>` and an embed address at `/embed/<id>` that any site may frame.
+Share and embed pages are not indexed by search engines; the embed page loads no analytics scripts and sets no visitor
+cookie. Local runs keep the offline export and hide the action unless `CODEVIZ_SHARE_DIR` is set. The decisions,
+limits and API are in `docs/SHARE_LINKS.md` and `backend/README.md`; deploy checks are in `deploy/README.md`.
 
 You can also trace a Python file from the command line without any server:
 

@@ -676,3 +676,29 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
   .run-panel:not(.collapsed) > .run-actions .primary { flex:1 1 100%; min-height:52px; font-size:15px; }
   .run-panel:not(.collapsed) > .run-head { margin-bottom:12px; }
 }
+
+/* Feature 4: Ask the recording. */
+.ask-form { display:flex; gap:10px; flex-wrap:wrap; }
+.ask-form input { flex:1; min-width:180px; min-height:40px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:6px 12px; font-size:13px; }
+.ask-form button { min-height:40px; padding:6px 16px; }
+.ask-chips { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:10px 0 0; }
+.ask-chip { min-height:28px; padding:2px 10px; font:12px var(--mono); background:transparent; border-radius:999px; }
+.ask-answer { margin-top:12px; }
+.ask-text { margin:0 0 8px; font-size:13px; overflow-wrap:anywhere; }
+.ask-proof { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.ask-proof li { background:var(--raised); border-radius:10px; padding:8px 12px; font-size:12px; overflow-wrap:anywhere; }
+.ask-proof-meta { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px; }
+.ask-step { min-height:30px; padding:2px 10px; font-size:12px; }
+
+/* Feature 5: share links. The link row wraps on a narrow screen; the input keeps the full URL selectable. */
+.share-result { border:1px solid var(--panel-line); border-radius:12px; background:var(--panel); padding:10px 12px; }
+.share-result > p { margin:0 0 8px; font-size:13px; overflow-wrap:anywhere; }
+.share-link-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.share-link-row input { flex:1; min-width:220px; min-height:40px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:6px 10px; font:12px var(--mono); }
+.share-link-row button { min-height:40px; padding:6px 14px; }
+.share-result .hint { margin:8px 0 0; }
+.share-result .share-link-row + .share-link-row { margin-top:8px; }
+
+/* Feature 5: embed page. A compact bar with the full-view link takes the place of the page header. */
+.embed-bar { display:flex; align-items:center; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; margin-bottom:12px; }
+.embed-bar a { color:var(--accent); font-size:13px; font-weight:500; }

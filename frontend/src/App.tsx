@@ -24,9 +24,16 @@ import { ExampleArt } from './components/ExampleArt';
 import { CARDS, EXAMPLES } from './examples';
 import { wantedExample } from './deeplink';
 import { LOGO, applyThemeChrome } from './brand';
+import { errorText, noteHealth, postGzip } from './api';
+import { shareAbsoluteUrl, shareEmbedSnippet, shareExpiryText, shareLinkNotice, sharePath } from './share';
 
 // Set when this page is an exported session file: the trace is already inside the page.
 const embedded = readEmbeddedSession(document);
+// Set on /s/<id> and /embed/<id>: the trace is fetched from the server, read-only, with no editor or Save menu.
+const SHARE_PATH = !embedded && typeof location !== 'undefined' ? sharePath(location.pathname) : null;
+const SHARED_ID = SHARE_PATH?.id ?? null;
+// /embed/<id>: a minimal page without the page header, notice or footer, made to sit in another site's iframe.
+const EMBED = SHARE_PATH?.embed ?? false;
 
 // The replay screen and everything it draws is most of the code, and the first screen needs none of it: it is a separate
 // file, fetched once the first screen is up (or at once when a recording arrives first). Every path that shows a
@@ -85,6 +92,10 @@ export function App() {
   // M4 state that outlives one recording: the editor draft, breakpoints and watches.
   const [editorOpen, setEditorOpen] = useState(true), [draft, setDraft] = useState(readDraft), [ranSource, setRanSource] = useState<string | null>(null), [runStats, setRunStats] = useState('');
   const [breakpoints, setBreakpoints] = useState<ReadonlySet<number>>(new Set()), [watches, setWatches] = useState<string[]>([]);
+  const [serverShare, setServerShare] = useState<{ enabled: boolean; days: number } | null>(null);
+  const [shareBusy, setShareBusy] = useState(false), [linkedShare, setLinkedShare] = useState<{ url: string; embed_url: string; expires_at: string } | null>(null);
+  const [shareError, setShareError] = useState(''), [copied, setCopied] = useState<'' | 'link' | 'embed'>('');
+  const [shareLoad, setShareLoad] = useState<'loading' | 'ready' | 'error'>(SHARED_ID ? 'loading' : 'ready'), [shareLoadError, setShareLoadError] = useState('');
   const [, setReplayReady] = useState(replayModule !== null);
 
   // Fetch the replay screen's code in the background once the first screen is painted; an exported session needs it now.
@@ -94,6 +105,17 @@ export function App() {
     const handle = window.requestIdleCallback(get, { timeout: 2000 });
     return () => window.cancelIdleCallback(handle);
   }, [start.trace]);
+
+  // Whether this server can make share links (off in local mode unless CODEVIZ_SHARE_DIR is set).
+  useEffect(() => {
+    if (embedded || EMBED) return;
+    let cancelled = false;
+    fetch('/api/health', { signal: AbortSignal.timeout(3000) })
+      .then((r) => r.ok ? r.json() : null)
+      .then((body) => { if (!cancelled && body) setServerShare(noteHealth(body).share); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   // While the reader has not picked a theme, follow the system when it changes (for example at sunset). It is read
   // again once the listener is on, in case the system changed between the first render and this effect.
@@ -110,7 +132,7 @@ export function App() {
   // A content page opens one recording directly: /?example=05_alias. Once, on the first screen; after that the
   // reader's own clicks decide what is open.
   useEffect(() => {
-    if (embedded) return;
+    if (embedded || SHARED_ID) return;
     const wanted = wantedExample(location.search);
     // Into the editor too: a reader who followed a link from a content page gets the program that made the recording,
     // ready to change and run, instead of a note saying the editor holds a different program.
@@ -118,14 +140,46 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (embedded) return;
+    if (embedded || SHARED_ID) return;
     const timer = window.setTimeout(() => { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* storage full or blocked: draft just won't persist */ } }, 400);
     return () => window.clearTimeout(timer);
   }, [draft]);
 
+  // /s/<id>: fetch the stored trace, validate it with parseTrace, and show it read-only. This is a GET only; loading a
+  // shared link never uploads anything.
+  useEffect(() => {
+    if (!SHARED_ID) return;
+    const id = begin();
+    let cancelled = false;
+    (async () => {
+      try {
+        const response = await fetch(`/api/shares/${encodeURIComponent(SHARED_ID)}`);
+        if (cancelled || id !== revision.current) return;
+        if (!response.ok) {
+          const message = response.status === 404 ? 'This share link does not exist or has expired.' : await errorText(response);
+          if (!cancelled && id === revision.current) { setShareLoad('error'); setShareLoadError(message); setBusy(false); }
+          return;
+        }
+        const text = await response.text();
+        if (cancelled || id !== revision.current) return;
+        let next: Trace;
+        try { next = parseTrace(text); }
+        catch (e) { setShareLoad('error'); setShareLoadError(e instanceof Error ? e.message : 'Could not read this recording.'); setBusy(false); return; }
+        if (!(await viewerReady(id))) { if (!cancelled && id === revision.current) { setShareLoad('error'); setShareLoadError(VIEWER_FAILED); } return; }
+        if (cancelled || id !== revision.current) return;
+        rawText.current = text.includes('"encoding":"node-pool/') ? REBUILD_ON_SAVE : text;
+        setTrace(next); setName('Shared recording'); setLoaded(id); setRanSource(null); setBreakpoints(new Set()); setRunStats(''); setShareLoad('ready'); setBusy(false);
+      } catch {
+        if (!cancelled && id === revision.current) { setShareLoad('error'); setShareLoadError('Could not load this share link. Check your connection and try again.'); setBusy(false); }
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Once, right after a new recording is on the page and before it is painted. Nothing above the replay changes height
   // after this render, so there is no need to scroll again later (two late timers used to move the page under the reader).
-  useLayoutEffect(() => { if (loaded && !embedded) document.querySelector('.replay-root')?.scrollIntoView({ block: 'start' }); }, [loaded]);
+  useLayoutEffect(() => { if (loaded && !embedded && !SHARED_ID) document.querySelector('.replay-root')?.scrollIntoView({ block: 'start' }); }, [loaded]);
   function begin() { const id = ++revision.current; setBusy(true); setError(''); void loadReplay().catch(() => {}); return id; }
   // Waits for the replay screen's code (usually here long before). False, with the error shown, when it cannot load.
   async function viewerReady(id: number): Promise<boolean> {
@@ -139,6 +193,7 @@ export function App() {
       const t0 = performance.now(), next = parseTrace(raw), ms = performance.now() - t0;
       // A pooled recording is not kept as text (the parsed trace is enough): the plain 1.0 text is rebuilt when someone saves.
       rawText.current = raw.includes('"encoding":"node-pool/') ? REBUILD_ON_SAVE : raw;
+      setLinkedShare(null); setShareError(''); setCopied('');
       setTrace(next); setName(label); setLoaded(id); setRanSource(fromRun ? next.source : null);
       // Whatever opened it (a run, an example, a file), the editor folds away and the page scrolls to the replay (the
       // layout effect below), so the replay gets the screen.
@@ -261,46 +316,76 @@ export function App() {
       setNotice(`Saved ${fileName} (${(blob.size / 1048576).toFixed(2)} MiB, from ${(plainSize / 1048576).toFixed(2)} MiB${packed.pooled ? ', node-pool format' : ': ' + packed.reason}). ${SHARE_NOTICE}`);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not compress this recording.'); }
   }
+  const shareNotice = shareLinkNotice(serverShare?.days ?? 30);
+  const embedSnippet = linkedShare ? shareEmbedSnippet(shareAbsoluteUrl(linkedShare.embed_url), shareAbsoluteUrl(linkedShare.url)) : '';
+  // Feature 5: POST the same node-pooled trace text that Export session embeds, gzip-compressed, then show the link.
+  async function createShareLink() {
+    if (!trace || shareBusy) return;
+    setNotice(''); setLinkedShare(null); setShareError(''); setCopied('');
+    if (!gzipSupported()) { setShareError('This browser cannot compress the recording for a share link. Use Export session (.html) instead.'); return; }
+    setShareBusy(true);
+    try {
+      const packed = encodeNodePool(trace, JSON.stringify(trace)).text;
+      const response = await postGzip('/api/shares', await gzipText(packed));
+      if (!response.ok) { setShareError(await errorText(response)); return; }
+      const body = await response.json();
+      if (!body || typeof body.id !== 'string' || typeof body.url !== 'string') { setShareError('The server sent an unexpected answer. Try again.'); return; }
+      setLinkedShare({ url: body.url, embed_url: typeof body.embed_url === 'string' ? body.embed_url : `/embed/${body.id}`,
+        expires_at: typeof body.expires_at === 'string' ? body.expires_at : '' });
+    } catch { setShareError('Could not make a share link. Check your connection and try again.'); }
+    finally { setShareBusy(false); }
+  }
+  async function copyShare(kind: 'link' | 'embed') {
+    if (!linkedShare) return;
+    const text = kind === 'link' ? shareAbsoluteUrl(linkedShare.url) : embedSnippet;
+    try { await navigator.clipboard.writeText(text); setShareError(''); setCopied(kind); }
+    catch { setCopied(''); setShareError(kind === 'link' ? 'Could not copy the link. Select the link and copy it.' : 'Could not copy the embed code. Select the code and copy it.'); }
+  }
   const toggleTheme = () => { const next = !dark; setDark(next); try { localStorage.setItem(THEME_KEY, next ? 'dark' : 'light'); } catch { /* not remembered: fine */ } };
   const toggleSimple = () => { const next = !simple; setSimple(next); try { localStorage.setItem(DETAIL_KEY, next ? 'simple' : 'full'); } catch { /* not remembered: fine */ } };
   const Replay = replayModule?.Replay;
-  const stale = trace && ranSource !== null && ranSource !== draft.source;
+  const stale = !embedded && !SHARED_ID && trace && ranSource !== null && ranSource !== draft.source;
   // The recording did not come from the editor (a file, or an example opened while the editor held the reader's code).
-  const differs = !embedded && trace && ranSource === null && draft.source !== trace.source;
+  const differs = !embedded && !SHARED_ID && trace && ranSource === null && draft.source !== trace.source;
   const copyToEditor = () => {
     if (!trace) return;
     setDraft((d) => ({ ...d, source: trace.source, language: nullWordOf(trace) === 'null' ? 'cpp' : 'python', edited: false }));
     setRanSource(trace.source);
   };
   return <main data-theme={dark ? 'dark' : 'light'} data-detail={simple ? 'simple' : 'full'} data-loaded={trace ? '' : undefined}><div className="app-shell">
-    <header>
+    {EMBED ? <div className="embed-bar" data-testid="embed-bar">
+      <span className="brand-note">Shared recording</span>
+      <a href={`/s/${encodeURIComponent(SHARED_ID ?? '')}`} data-testid="full-view-link">Open full view</a>
+    </div> : <header>
       <div>
         <p className="brand"><img className="brand-logo" src={dark ? LOGO.dark : LOGO.light} alt="RunSight" width={320} height={80} data-brand-variant={dark ? 'dark' : 'light'}/>
-          {embedded && <span className="brand-note">Shared session</span>}</p>
+          {embedded ? <span className="brand-note">Shared session</span> : SHARED_ID ? <span className="brand-note">Shared recording</span> : null}</p>
         <APP_HEADING className={HAS_INTRO ? 'app-title' : undefined}>See what your code does to memory, one line at a time.</APP_HEADING>
-        <p className="subtitle">{embedded
-          ? 'An exported recording. It replays offline and never runs code.'
-          : 'Run a Python or C++ program once, then step through it forwards and backwards, with every variable, object and pointer drawn where it lives. Replaying never runs your code again.'}</p>
+        <p className="subtitle">{SHARED_ID
+          ? 'A shared recording. It replays in your browser and never runs code.'
+          : embedded
+            ? 'An exported recording. It replays offline and never runs code.'
+            : 'Run a Python or C++ program once, then step through it forwards and backwards, with every variable, object and pointer drawn where it lives. Replaying never runs your code again.'}</p>
       </div>
       <div className="header-buttons">
         <button onClick={toggleSimple} aria-pressed={simple} data-testid="toggle-simple" title="Simple view hides object IDs and technical notes">
           Simple view</button>
         <button onClick={toggleTheme}>{dark ? 'Light mode' : 'Dark mode'}</button>
       </div>
-    </header>
-    {!trace && <section className="welcome" aria-labelledby="welcome-title"><div className="welcome-head"><h2 id="welcome-title">Start from an example</h2>
+    </header>}
+    {!trace && !SHARED_ID && <section className="welcome" aria-labelledby="welcome-title"><div className="welcome-head"><h2 id="welcome-title">Start from an example</h2>
       <p>Each one opens instantly, no backend needed, and puts its code in the editor so you can change it and run it again.</p></div>
       <div className="example-cards">{CARDS.map((c) => <button type="button" key={c.file} className="example-card" aria-label={c.label} onClick={() => void example(c.file, !embedded)}>
         <ExampleArt file={c.file}/><b>{c.title}</b><span className="card-what">{c.what}</span>
         <span className="card-lang">{c.file.startsWith('cpp_') ? 'C++' : 'Python'}</span></button>)}</div>
       {!embedded && <p className="hint">Or write your own program below and press Run and record.</p>}</section>}
-    {!embedded && <RunPanel collapsed={!!trace && !editorOpen} onToggleCollapsed={trace ? () => setEditorOpen((o) => !o) : undefined}
+    {!embedded && !SHARED_ID && <RunPanel collapsed={!!trace && !editorOpen} onToggleCollapsed={trace ? () => setEditorOpen((o) => !o) : undefined}
       source={draft.source} stdin={draft.stdin}
       onSource={(source) => setDraft((d) => ({ ...d, source, edited: true }))} onStdin={(stdin) => setDraft((d) => ({ ...d, stdin }))}
       language={draft.language}
       onLanguage={(language) => setDraft((d) => ({ ...d, language, source: d.source.trim() === '' || d.source === STARTERS[d.language] ? STARTERS[language] : d.source }))}
       onResult={runResult}/>}
-    {!embedded && <section className="loader" aria-label="Load recording">
+    {!embedded && !SHARED_ID && <section className="loader" aria-label="Load recording">
       <label className="file-label">Open trace JSON<input type="file" accept=".json,.gz,application/json,application/gzip" onChange={upload}/></label>
       <label className="example-label">Or explore a fixture<select aria-label="Example trace" value="" onChange={(e) => void example(e.target.value, true)}>
         <option value="">Choose example...</option>
@@ -308,14 +393,18 @@ export function App() {
       </select></label>
       <Info label="About recordings">Saved recordings replay without the backend. Local files stay in this browser. Up to 20 MiB unpacked / 10,000 events; .json and .json.gz.</Info>
     </section>}
-    {busy && <p role="status">Reading trace...</p>}
-    {error && <div className="error" role="alert"><b>Could not load trace</b><p>{error}</p>{trace && <small>The previous recording is still loaded.</small>}</div>}
+    {busy && !SHARED_ID && <p role="status">Reading trace...</p>}
+    {SHARED_ID && shareLoad === 'loading' && <p role="status" data-testid="share-loading">Loading shared recording...</p>}
+    {error && !SHARED_ID && <div className="error" role="alert"><b>Could not load trace</b><p>{error}</p>{trace && <small>The previous recording is still loaded.</small>}</div>}
+    {SHARED_ID && shareLoad === 'error' && <div className="error" role="alert" data-testid="share-load-error"><b>Could not open this share link</b><p>{shareLoadError}</p><p><a href="/">Open the main page</a></p></div>}
     <div id="replay">{trace && !Replay && !error && <p role="status">Loading the viewer...</p>}{trace && Replay ? <>
       {embedded && <p className="hint" data-testid="share-notice">{SHARE_NOTICE}</p>}
+      {SHARED_ID && !EMBED && <p className="hint" data-testid="share-notice">{shareNotice}</p>}
       {/* The recording's name and Save or share lead the replay's status bar; the notes about it follow, when there are any. */}
       <Replay trace={trace} key={loaded} simple={simple} breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint}
         watches={watches} onAddWatch={addWatch} onRemoveWatch={removeWatch} title={
-        <span className="recording-name"><span className="recording-file">{name}</span>{!embedded && <ExportMenu note={SHARE_NOTICE} actions={[
+        <span className="recording-name"><span className="recording-file">{name}</span>{!embedded && !SHARED_ID && <ExportMenu note={SHARE_NOTICE} actions={[
+          ...(serverShare?.enabled ? [{ label: 'Create share link', what: `Make a link to this recording. ${shareLinkNotice(serverShare.days)}`, run: () => void createShareLink() }] : []),
           { label: 'Diagram as PNG', what: 'The whole diagram at full size, as one picture to share.', run: () => void saveDiagram('png') },
           { label: 'Diagram as PDF', what: 'The whole diagram on one vector page, for printing or a slide.', run: () => void saveDiagram('pdf') },
           { label: 'Export session (.html)', what: 'One file that replays offline in any browser, nothing to install.', run: () => void exportSession() },
@@ -323,12 +412,22 @@ export function App() {
             { label: 'Save recording (.json.gz)', what: 'The recording itself, compressed. Open it here again with Open trace JSON.', run: () => void saveGz() },
             { label: 'Save compact (.json.gz)', what: 'A smaller file in the experimental node-pool format.', run: () => void saveCompact() },
           ] : [])]}/>}
-          {runStats && <span className="hint load-stats" data-testid="load-stats">{runStats}.</span>}</span>} notes={(stale || differs || notice) ? <>
+          {runStats && <span className="hint load-stats" data-testid="load-stats">{runStats}.</span>}</span>} notes={(stale || differs || notice || shareBusy || linkedShare || shareError) ? <>
         {stale && <p className="warning" data-testid="stale-note">The editor has changed since this recording. Press Run and record to update it.</p>}
         {differs && <p className="warning" data-testid="editor-differs">The editor holds a different program from this recording. <button type="button"
           className="link-button" title="Replaces the code in the editor" onClick={copyToEditor}>Put this program in the editor</button></p>}
         {notice && <p role="status" data-testid="export-notice">{notice}</p>}
+        {shareBusy && <p role="status" data-testid="share-busy">Making share link...</p>}
+        {shareError && <p className="warning" role="alert" data-testid="share-error">{shareError}</p>}
+        {linkedShare && <div className="share-result" data-testid="share-result">
+          <p><b>Share link ready.</b> {shareNotice}</p>
+          <div className="share-link-row"><input readOnly aria-label="Share link" data-testid="share-link" value={shareAbsoluteUrl(linkedShare.url)}
+            onFocus={(e) => e.currentTarget.select()}/><button type="button" onClick={() => void copyShare('link')}>{copied === 'link' ? 'Copied' : 'Copy link'}</button></div>
+          <div className="share-link-row"><input readOnly aria-label="Embed code" data-testid="embed-code" value={embedSnippet}
+            onFocus={(e) => e.currentTarget.select()}/><button type="button" onClick={() => void copyShare('embed')}>{copied === 'embed' ? 'Copied' : 'Copy embed code'}</button></div>
+          <p className="hint" data-testid="share-expiry">{shareExpiryText(linkedShare.expires_at)}</p>
+        </div>}
       </> : undefined}/>
     </> : null}</div>
-    {!HAS_INTRO && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span></footer>}</div></main>;
+    {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span></footer>}</div></main>;
 }

@@ -9,8 +9,9 @@
 }
 
 :8080 {
+	# Share uploads are gzip traces up to 5 MiB (backend/shares.py); other API requests keep the smaller backend limit.
 	request_body {
-		max_size 1MB
+		max_size 6MB
 	}
 	header {
 		-Server
