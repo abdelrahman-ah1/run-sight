@@ -96,6 +96,12 @@ test('/s/<id> loads the stored recording read-only, with no editor, loader or Sa
   await page.goto(`/s/${ID}`);
   await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
   await expect(page.locator('.recording-name')).toContainText('Shared recording');
+  // Using the site means accepting its three documents, said once in the footer with a link to each.
+  const acceptance = page.locator('.rs-acceptance');
+  await expect(acceptance).toContainText('By using RunSight you accept the');
+  await expect(acceptance.getByRole('link', { name: 'terms of use' })).toHaveAttribute('href', '/terms');
+  await expect(acceptance.getByRole('link', { name: 'privacy notice' })).toHaveAttribute('href', '/privacy');
+  await expect(acceptance.getByRole('link', { name: 'cookies page' })).toHaveAttribute('href', '/cookies');
   await expect(page.getByTestId('share-notice')).toContainText('A share link keeps a copy');
   await expect(page.getByTestId('share-notice')).toContainText('Anyone with the link can read it.');
   await expect(page.getByLabel('Python source code')).toHaveCount(0);
@@ -125,13 +131,25 @@ test('missing and expired share links show a clear message and no replay control
 test('/embed/<id> is a minimal replay with no analytics or visitor cookie, a full-view link, and no overflow on a phone', async ({ page, context }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await page.route(`**/api/shares/${ID}`, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: EXAMPLE }));
-  const requests: string[] = [], errors: string[] = [];
+  const requests: string[] = [], errors: string[] = [], responses: { url: string; status: number }[] = [];
   page.on('request', (r) => requests.push(r.url()));
+  page.on('response', (r) => responses.push({ url: r.url(), status: r.status() }));
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto(`/embed/${ID}`);
   await expect(page.getByText(/Step 1 of \d+/).first()).toBeVisible();
   await expect(page.getByTestId('embed-bar')).toContainText('Shared recording');
+  // The brand mark is the embed's only image: the file arrived (200, not a blocked or missing request) and the browser
+  // decoded it, which an empty or refused answer cannot do.
+  const mark = page.getByTestId('embed-brand-logo');
+  await expect(mark).toBeVisible();
+  await expect(mark).toHaveAttribute('alt', 'RunSight');
+  await expect(mark).toHaveAttribute('src', /^\/brand\/runsight-logo(-dark)?\.svg$/);
+  expect(await mark.evaluate((img: HTMLImageElement) => img.complete)).toBe(true);
+  expect(await mark.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  expect(await mark.evaluate((img: HTMLImageElement) => img.naturalHeight)).toBeGreaterThan(0);
+  expect(await mark.evaluate((img: HTMLImageElement) => Math.round(img.getBoundingClientRect().height))).toBe(24);
+  expect(responses.filter((r) => /\/brand\/runsight-logo(-dark)?\.svg$/.test(r.url)).map((r) => r.status)).toEqual([200]);
   await expect(page.getByTestId('full-view-link')).toHaveAttribute('href', `/s/${ID}`);
   await expect(page.getByTestId('full-view-link')).toHaveText('Open full view');
   await expect(page.locator('header')).toHaveCount(0);
