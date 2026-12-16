@@ -1,3 +1,4 @@
+import type { TRACE_SCHEMA } from './version';
 export type Value =
   | { kind: 'scalar'; type: string; value: string | number | boolean | null; truncated?: boolean }
   | { kind: 'ref'; id: string; cell?: number }   // cell: points at that item of the array `id` (C++ int* p = &a[3])
@@ -30,7 +31,7 @@ export type RunStatus = 'ok' | 'error' | 'timeout' | 'trace_limit' | 'output_lim
 export type LimitKind = 'events' | 'objects' | 'stack_depth' | 'output_chars' | 'wall_time' | 'step_time' | 'cpu_time' | 'memory' | 'recording_size';
 export interface Trace {
   limit_hit?: { kind: LimitKind; limit?: number };   // which limit ended the run, when one did
-  schema_version: 'codeviz.trace/1.0'; source: string;
+  schema_version: typeof TRACE_SCHEMA; source: string;
   runtime: { implementation: string; version: string };
   limits: { wall_seconds: number; events: number; output_chars: number };
   events: TraceEvent[]; status: RunStatus; complete: boolean;

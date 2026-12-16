@@ -1,3 +1,4 @@
+import { TRACE_SCHEMA } from './version';
 import { freezeInDev, shareUnchanged } from './shareUnchanged';
 import type { Trace } from './types';
 
@@ -156,7 +157,7 @@ export function parseTrace(raw: string, opts: ParseOptions = {}): Trace {
   try { data = JSON.parse(raw); } catch { fail('File', 'not valid JSON'); }
   data = expandNodePool(data, opts.maxExpandedBytes ?? MAX_EXPANDED);
   const t = record(data, 'Trace');
-  if (t.schema_version !== 'codeviz.trace/1.0') fail('schema_version', 'supported version is codeviz.trace/1.0');
+  if (t.schema_version !== TRACE_SCHEMA) fail('schema_version', `supported version is ${TRACE_SCHEMA}`);
   text(t.source, 'source');
   const runtime = record(t.runtime, 'runtime');
   text(runtime.implementation, 'runtime.implementation'); text(runtime.version, 'runtime.version');

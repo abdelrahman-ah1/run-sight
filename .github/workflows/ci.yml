@@ -2,7 +2,19 @@
 # three g++ versions, and the trace integrity check), type check, unit tests, the speed budget, and the browser tests (including the arrow layout check),
 # plus the Docker image deployed the way a server runs it.
 name: ci
-on: [push, pull_request]
+# Every check runs on a pull request. A plain push runs them only on main: a branch with an open pull request would
+# otherwise run the same checks twice per commit, once for the push and once for the pull request ref, and a
+# concurrency group keyed on the ref cannot cancel across those two.
+on:
+  push:
+    branches: [main]
+  pull_request:
+# One run per ref: a newer commit on the same branch cancels the run for the older one, so a burst of commits does not
+# leave a stack of runs racing each other. main is exempt on purpose: a cancelled post-merge run would hide a real
+# failure there, and main only moves when someone merges.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   checks:
     runs-on: ubuntu-24.04

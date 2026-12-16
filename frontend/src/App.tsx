@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import type { Trace } from './types';
+import { APP_VERSION_SHORT, TRACE_VERSION } from './version';
 import { MAX_BYTES, parseTrace } from './parseTrace';
 import { nullWordOf } from './replay';
 import { RunPanel } from './components/RunPanel';
@@ -506,5 +507,11 @@ export function App() {
         {deleteError && <p className="warning" role="alert" data-testid="share-delete-error">{deleteError}</p>}
       </> : undefined}/>
     </> : null}</div>
-    {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span><span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span></footer>}</div></main>;
-  }
+    {!HAS_INTRO && !EMBED && <footer>
+      <div className="rs-legal">
+        <span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span>
+        <span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span>
+      </div>
+      <p className="rs-build">RunSight v{APP_VERSION_SHORT} · Trace v{TRACE_VERSION} (Python and C++)</p>
+    </footer>}</div></main>;
+}

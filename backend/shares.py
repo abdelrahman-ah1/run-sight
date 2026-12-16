@@ -26,6 +26,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+from backend.traceversion import TRACE_SCHEMA
 import re
 import secrets
 import tempfile
@@ -111,8 +112,8 @@ def check_upload(compressed: bytes, max_unpacked: int = MAX_UNPACKED) -> None:
         data = json.loads(text, parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise ShareError(422, "invalid_trace", "The upload is not a valid JSON trace.") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != "codeviz.trace/1.0" or not isinstance(data.get("events"), list):
-        raise ShareError(422, "invalid_trace", "The upload is not a codeviz.trace/1.0 recording.")
+    if not isinstance(data, dict) or data.get("schema_version") != TRACE_SCHEMA or not isinstance(data.get("events"), list):
+        raise ShareError(422, "invalid_trace", f"The upload is not a {TRACE_SCHEMA} recording.")
     if len(data["events"]) > MAX_EVENTS:
         raise ShareError(422, "invalid_trace", f"The recording has more than {MAX_EVENTS:,} events.")
 
