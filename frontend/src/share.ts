@@ -25,12 +25,37 @@ export function shareAbsoluteUrl(url: string, origin = typeof location === 'unde
   return `${origin}${url.startsWith('/') ? '' : '/'}${url}`;
 }
 
-/** The clear line under a new share link, in UTC so it does not depend on the reader's clock or locale. */
+/** A date in the one form the share page prints, in UTC so it does not depend on the reader's clock or locale. */
+export function shareDateText(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return 'an earlier date';
+  return `${new Date(ms).toISOString().slice(0, 10)} (UTC)`;
+}
+
+/** The clear line under a new share link. */
 export function shareExpiryText(iso: string): string {
   if (!iso) return 'This link expires after 30 days.';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return 'This link expires after 30 days.';
-  return `This link works until ${new Date(ms).toISOString().slice(0, 10)} (UTC).`;
+  return `This link works until ${shareDateText(iso)}.`;
+}
+
+// The delete token for a link this browser made. It is the only permission the server accepts for an early delete, so
+// it stays in this browser: never in the URL (a link is shared, its token is not), never sent anywhere but the delete call.
+function deleteKey(id: string): string {
+  return `codeviz.share.delete.${id}`;
+}
+
+export function rememberDeleteToken(id: string, token: string): void {
+  try { localStorage.setItem(deleteKey(id), token); } catch { /* storage blocked: the button stays on the page that made the link */ }
+}
+
+export function recallDeleteToken(id: string): string {
+  try { return localStorage.getItem(deleteKey(id)) ?? ''; } catch { return ''; }
+}
+
+export function forgetDeleteToken(id: string): void {
+  try { localStorage.removeItem(deleteKey(id)); } catch { /* nothing to remove */ }
 }
 
 function attr(value: string): string {

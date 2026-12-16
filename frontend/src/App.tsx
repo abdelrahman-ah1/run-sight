@@ -25,7 +25,8 @@ import { CARDS, EXAMPLES } from './examples';
 import { wantedExample } from './deeplink';
 import { LOGO, applyThemeChrome } from './brand';
 import { errorText, noteHealth, postGzip } from './api';
-import { shareAbsoluteUrl, shareEmbedSnippet, shareExpiryText, shareLinkNotice, sharePath } from './share';
+import { forgetDeleteToken, recallDeleteToken, rememberDeleteToken, shareAbsoluteUrl, shareDateText, shareEmbedSnippet,
+  shareExpiryText, shareLinkNotice, sharePath } from './share';
 
 // Set when this page is an exported session file: the trace is already inside the page.
 const embedded = readEmbeddedSession(document);
@@ -93,7 +94,12 @@ export function App() {
   const [editorOpen, setEditorOpen] = useState(true), [draft, setDraft] = useState(readDraft), [ranSource, setRanSource] = useState<string | null>(null), [runStats, setRunStats] = useState('');
   const [breakpoints, setBreakpoints] = useState<ReadonlySet<number>>(new Set()), [watches, setWatches] = useState<string[]>([]);
   const [serverShare, setServerShare] = useState<{ enabled: boolean; days: number } | null>(null);
-  const [shareBusy, setShareBusy] = useState(false), [linkedShare, setLinkedShare] = useState<{ url: string; embed_url: string; expires_at: string } | null>(null);
+  const [shareBusy, setShareBusy] = useState(false), [linkedShare, setLinkedShare] = useState<{ id: string; url: string; embed_url: string; expires_at: string } | null>(null);
+  // The delete token is only ever in the browser that made the link: kept for this page, and remembered for /s/<id>.
+  const [deleteToken, setDeleteToken] = useState(() => (SHARED_ID ? recallDeleteToken(SHARED_ID) : ''));
+  const [deletingShare, setDeletingShare] = useState(false), [shareDeleted, setShareDeleted] = useState(false), [deleteError, setDeleteError] = useState('');
+  // A refused share that needs the visitor's yes before their earliest link goes: the trace stays here until they answer.
+  const [pendingShare, setPendingShare] = useState<{ blob: Blob; earliestId: string; createdAt: string } | null>(null);
   const [shareError, setShareError] = useState(''), [copied, setCopied] = useState<'' | 'link' | 'embed'>('');
   const [shareLoad, setShareLoad] = useState<'loading' | 'ready' | 'error'>(SHARED_ID ? 'loading' : 'ready'), [shareLoadError, setShareLoadError] = useState('');
   const [, setReplayReady] = useState(replayModule !== null);
@@ -319,22 +325,63 @@ export function App() {
   const shareNotice = shareLinkNotice(serverShare?.days ?? 30);
   const embedSnippet = linkedShare ? shareEmbedSnippet(shareAbsoluteUrl(linkedShare.embed_url), shareAbsoluteUrl(linkedShare.url)) : '';
   // Feature 5: POST the same node-pooled trace text that Export session embeds, gzip-compressed, then show the link.
-  async function createShareLink() {
+  // `confirmId` is the earliest link the visitor agreed to lose; without it this is a plain attempt that deletes nothing.
+  async function createShareLink(confirmId = '') {
     if (!trace || shareBusy) return;
-    setNotice(''); setLinkedShare(null); setShareError(''); setCopied('');
+    if (!confirmId) { setNotice(''); setLinkedShare(null); setShareError(''); setCopied(''); setPendingShare(null); }
     if (!gzipSupported()) { setShareError('This browser cannot compress the recording for a share link. Use Export session (.html) instead.'); return; }
     setShareBusy(true);
     try {
       const packed = encodeNodePool(trace, JSON.stringify(trace)).text;
-      const response = await postGzip('/api/shares', await gzipText(packed));
+      const blob = await gzipText(packed);
+      const response = await postGzip('/api/shares', blob, undefined, confirmId ? { 'x-codeviz-confirm-delete': confirmId } : undefined);
+      if (response.status === 429) {
+        const refusal = await response.clone().json().catch(() => null);
+        const earliest = refusal?.error?.earliest;
+        if (refusal?.error?.code === 'visitor_full' && earliest && typeof earliest.id === 'string') {
+          setPendingShare({ blob, earliestId: earliest.id, createdAt: typeof earliest.created_at === 'string' ? earliest.created_at : '' });
+          setShareError('');
+          return;
+        }
+      }
+      setPendingShare(null);
       if (!response.ok) { setShareError(await errorText(response)); return; }
       const body = await response.json();
       if (!body || typeof body.id !== 'string' || typeof body.url !== 'string') { setShareError('The server sent an unexpected answer. Try again.'); return; }
-      setLinkedShare({ url: body.url, embed_url: typeof body.embed_url === 'string' ? body.embed_url : `/embed/${body.id}`,
+      setLinkedShare({ id: body.id, url: body.url, embed_url: typeof body.embed_url === 'string' ? body.embed_url : `/embed/${body.id}`,
         expires_at: typeof body.expires_at === 'string' ? body.expires_at : '' });
+      const token = typeof body.delete_token === 'string' ? body.delete_token : '';
+      setDeleteToken(token);
+      if (token) rememberDeleteToken(body.id, token);
     } catch { setShareError('Could not make a share link. Check your connection and try again.'); }
     finally { setShareBusy(false); }
   }
+  // Remove a link this browser made. The token is the whole permission: without it the server answers the same 404
+  // it gives a link that does not exist.
+  const deletableId = SHARED_ID ?? linkedShare?.id ?? '';
+  async function deleteShareLink() {
+    if (!deletableId || !deleteToken || deletingShare) return;
+    if (!window.confirm('Delete this link? Anyone who has it will stop seeing the recording. This cannot be undone.')) return;
+    setDeletingShare(true); setDeleteError('');
+    try {
+      const response = await fetch(`/api/shares/${encodeURIComponent(deletableId)}/delete`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: deleteToken }) });
+      if (!response.ok) {
+        setDeleteError(response.status === 404
+          ? 'This link is already gone, or this browser no longer holds its delete token.'
+          : await errorText(response));
+        return;
+      }
+      forgetDeleteToken(deletableId);
+      setDeleteToken(''); setShareDeleted(true); setLinkedShare(null);
+    } catch { setDeleteError('Could not delete the link. Check your connection and try again.'); }
+    finally { setDeletingShare(false); }
+  }
+  const deleteControl = deleteToken && deletableId && !shareDeleted
+    ? <button type="button" className="link-button" data-testid="share-delete" disabled={deletingShare}
+        title="Removes the recording from the server for everyone who has the link"
+        onClick={() => void deleteShareLink()}>{deletingShare ? 'Deleting...' : 'Delete this link'}</button>
+    : null;
   async function copyShare(kind: 'link' | 'embed') {
     if (!linkedShare) return;
     const text = kind === 'link' ? shareAbsoluteUrl(linkedShare.url) : embedSnippet;
@@ -416,13 +463,24 @@ export function App() {
             { label: 'Save recording (.json.gz)', what: 'The recording itself, compressed. Open it here again with Open trace JSON.', run: () => void saveGz() },
             { label: 'Save compact (.json.gz)', what: 'A smaller file in the experimental node-pool format.', run: () => void saveCompact() },
           ] : [])]}/>}
-          {runStats && <span className="hint load-stats" data-testid="load-stats">{runStats}.</span>}</span>} notes={(stale || differs || notice || shareBusy || linkedShare || shareError) ? <>
+          {runStats && <span className="hint load-stats" data-testid="load-stats">{runStats}.</span>}</span>} notes={(stale || differs || notice || shareBusy || linkedShare || shareError || shareDeleted || deleteError || pendingShare) ? <>
         {stale && <p className="warning" data-testid="stale-note">The editor has changed since this recording. Press Run and record to update it.</p>}
         {differs && <p className="warning" data-testid="editor-differs">The editor holds a different program from this recording. <button type="button"
           className="link-button" title="Replaces the code in the editor" onClick={copyToEditor}>Put this program in the editor</button></p>}
         {notice && <p role="status" data-testid="export-notice">{notice}</p>}
         {shareBusy && <p role="status" data-testid="share-busy">Making share link...</p>}
         {shareError && <p className="warning" role="alert" data-testid="share-error">{shareError}</p>}
+        {pendingShare && <div className="share-confirm" role="alert" data-testid="share-confirm"
+          onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setPendingShare(null); } }}>
+          <p className="warning">Sharing this will delete your earliest link, made on {shareDateText(pendingShare.createdAt)}.
+            That link stops working for anyone who has it.</p>
+          <div className="share-confirm-row">
+            <button type="button" className="primary" data-testid="share-confirm-yes" disabled={shareBusy}
+              onClick={() => void createShareLink(pendingShare.earliestId)}>{shareBusy ? 'Working...' : 'Delete that link and share'}</button>
+            <button type="button" data-testid="share-confirm-no" autoFocus
+              onClick={() => setPendingShare(null)}>Cancel</button>
+          </div>
+        </div>}
         {linkedShare && <div className="share-result" data-testid="share-result">
           <p><b>Share link ready.</b> {shareNotice}</p>
           <div className="share-link-row"><input readOnly aria-label="Share link" data-testid="share-link" value={shareAbsoluteUrl(linkedShare.url)}
@@ -430,7 +488,13 @@ export function App() {
           <div className="share-link-row"><input readOnly aria-label="Embed code" data-testid="embed-code" value={embedSnippet}
             onFocus={(e) => e.currentTarget.select()}/><button type="button" onClick={() => void copyShare('embed')}>{copied === 'embed' ? 'Copied' : 'Copy embed code'}</button></div>
           <p className="hint" data-testid="share-expiry">{shareExpiryText(linkedShare.expires_at)}</p>
+          {deleteControl && <p className="hint" data-testid="share-delete-now">{deleteControl} Keep the delete token in this
+            browser if you may want to remove the link early; anyone with only the link cannot delete it.</p>}
         </div>}
+        {SHARED_ID && !EMBED && (deleteControl || shareDeleted) && <p className="hint" data-testid="share-delete-row">
+          {shareDeleted ? 'This link has been deleted. Anyone who opens it now is told it no longer exists.'
+            : <>{deleteControl} You made this link in this browser, so you can remove it before its expiry.</>}</p>}
+        {deleteError && <p className="warning" role="alert" data-testid="share-delete-error">{deleteError}</p>}
       </> : undefined}/>
     </> : null}</div>
     {!HAS_INTRO && !EMBED && <footer><span>RunSight v1.2 · Built by Abdelrahman Ahmed Abdelazeez · Trace v1.0 (Python and C++) · Sandboxed execution + file-based replay · Breakpoints and watches read recorded events · Source and output are displayed as text</span><span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span><span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span></footer>}</div></main>;

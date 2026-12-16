@@ -35,14 +35,14 @@ assert folder, "CODEVIZ_SHARE_DIR is not set"
 days = float(os.environ.get("CODEVIZ_SHARE_DAYS") or 30)
 store = shares.ShareStore(folder, days=days)
 blob = gzip.compress(json.dumps({"schema_version": "codeviz.trace/1.0", "events": []}).encode())
-share_id, _ = store.save(blob)
+share_id, _, _ = store.save(blob)
 assert store.get(share_id) == blob, "share saved but not read back"
 path = os.path.join(folder, share_id + ".json.gz")
 old = time.time() - store.max_age - 60
 os.utime(path, (old, old))
 assert store.get(share_id) is None and not os.path.exists(path), "expired share was not removed on read"
-live_id, _ = store.save(blob)
-dead_id, _ = store.save(blob)
+live_id, _, _ = store.save(blob)
+dead_id, _, _ = store.save(blob)
 dead_path = os.path.join(folder, dead_id + ".json.gz")
 os.utime(dead_path, (old, old))
 swept = store.sweep()
@@ -218,6 +218,19 @@ def check_shares(base, health):
     check(status == 200 and headers.get("content-encoding") == "gzip"
           and headers.get("cache-control") == "private, no-store" and headers.get("x-robots-tag") == "noindex"
           and "set-cookie" not in headers and gzip.decompress(stored) == trace, "share link reads back", f"HTTP {status}")
+    # The delete token: a wrong one changes nothing, the right one removes the link.
+    token = answer.get("delete_token", "")
+    check(bool(token), "share link has a delete token", "no delete_token in the answer")
+    if not token:
+        return
+    body = json.dumps({"token": token + "x"}).encode()
+    status, _, _ = request_bytes(base + f"/api/shares/{share_id}/delete", body, {"content-type": "application/json"})
+    check(status == 404 and request_bytes(base + f"/api/shares/{share_id}", None)[0] == 200,
+          "a wrong delete token changes nothing", f"HTTP {status}")
+    body = json.dumps({"token": token}).encode()
+    status, _, _ = request_bytes(base + f"/api/shares/{share_id}/delete", body, {"content-type": "application/json"})
+    check(status == 200 and request_bytes(base + f"/api/shares/{share_id}", None)[0] == 404,
+          "the delete token removes the link", f"HTTP {status}")
 
 
 def run(base, language, source):

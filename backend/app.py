@@ -139,13 +139,22 @@ def positive_env(name, default, cast=float):
 SHARE_DIR = os.environ.get("CODEVIZ_SHARE_DIR", "").strip()
 SHARE_DAYS = positive_env("CODEVIZ_SHARE_DAYS", 30.0, float)
 SHARE_QUOTA_BYTES = int(positive_env("CODEVIZ_SHARE_QUOTA_MB", 512.0, float) * 1024 * 1024)
+SHARE_VISITOR_BYTES = int(positive_env("CODEVIZ_SHARE_VISITOR_MB", 20.0, float) * 1024 * 1024)
 SHARE_PER_VISITOR_HOUR = int(positive_env("CODEVIZ_SHARES_PER_VISITOR_HOUR", 20, int))
 SHARE_PER_ADDRESS_HOUR = int(positive_env("CODEVIZ_SHARES_PER_ADDRESS_HOUR", 200, int))
-_share_store = (shares.ShareStore(SHARE_DIR, days=SHARE_DAYS, quota_bytes=SHARE_QUOTA_BYTES)
-                if SHARE_DIR else None)
 
 
 log = logging.getLogger("codeviz.backend")
+
+# A missing, read-only or wrongly owned share folder leaves sharing off; it never stops the server, because runs,
+# replays and every page work without it, and /api/health says so (share.enabled false).
+_share_store = None
+if SHARE_DIR:
+    try:
+        _share_store = shares.ShareStore(SHARE_DIR, days=SHARE_DAYS, quota_bytes=SHARE_QUOTA_BYTES,
+                                         per_visitor_bytes=SHARE_VISITOR_BYTES)
+    except OSError as exc:
+        log.warning("Share links are off: cannot use %s (%s: %s)", SHARE_DIR, type(exc).__name__, exc)
 
 
 def share_info():
@@ -282,8 +291,8 @@ app = FastAPI(title="Code Visualizer local backend", docs_url=None, redoc_url=No
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 
 
-def fail(status, code, message):
-    response = JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+def fail(status, code, message, **extra):
+    response = JSONResponse({"error": {"code": code, "message": message, **extra}}, status_code=status)
     response.codeviz_code = code          # for the run log and /api/metrics
     return response
 
@@ -502,7 +511,8 @@ async def validation_error(request: Request, exc: RequestValidationError):
 async def unexpected_error(request: Request, exc: Exception):
     """Last line of defence for any route: log the details here, send the client only a generic JSON error.
     A traceback in a response would leak file paths and internals once this runs anywhere but your own machine."""
-    log.exception("Unhandled error on %s %s", request.method, request.url.path)
+    # The route, not the address: a share id is a key to a recording and never goes in a log or an error report.
+    log.exception("Unhandled error on %s %s", request.method, ops.route_label(request))
     return fail(500, "internal_error", "Something went wrong on the server. Try again.")
 
 
@@ -1069,11 +1079,16 @@ async def create_share(request: Request):
     except shares.ShareError as exc:
         return share_answer("create", fail(exc.status, exc.code, exc.message), started)
     try:
-        share_id, expires = _share_store.save(compressed)
+        # The confirmation is an explicit, per-request header naming the visitor's own earliest link: a retry after
+        # that link is gone names nothing, so it deletes nothing.
+        saved = _share_store.save(compressed, owner=visitor_of(request),
+                                  confirm=request.headers.get("x-codeviz-confirm-delete") or None)
     except shares.ShareError as exc:
-        return share_answer("create", fail(exc.status, exc.code, exc.message), started)
-    body = {"id": share_id, "url": f"/s/{share_id}", "embed_url": f"/embed/{share_id}",
-            "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires))}
+        return share_answer("create", fail(exc.status, exc.code, exc.message, **exc.extra), started)
+    body = {"id": saved.id, "url": f"/s/{saved.id}", "embed_url": f"/embed/{saved.id}",
+            "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(saved.expires)),
+            # The only copy of the delete token: whoever made the link can remove it early. The server keeps its hash.
+            "delete_token": saved.token}
     response = JSONResponse(body, status_code=201, headers={"cache-control": "no-store", "x-robots-tag": "noindex"})
     return share_answer("create", response, started, len(compressed))
 
@@ -1090,6 +1105,25 @@ def get_share(share_id: str):
     response = Response(blob, media_type="application/json",
                         headers={"cache-control": "private, no-store", "x-robots-tag": "noindex", "content-encoding": "gzip"})
     return share_answer("read", response, started, len(blob))
+
+
+class DeleteShareRequest(BaseModel):
+    token: str = Field(default="", max_length=200)
+
+
+@app.post("/api/shares/{share_id:path}/delete")
+async def delete_share(share_id: str, body: DeleteShareRequest):
+    """Remove one share link when its delete token is given. A wrong or missing token answers the same 404 as a link
+    that does not exist, so the answer never says whether one does."""
+    started = time.perf_counter()
+    if _share_store is None:
+        return share_answer("delete", fail(503, "share_disabled", "Share links are not enabled on this server."), started)
+    removed = await run_in_threadpool(_share_store.delete, share_id, body.token)
+    if not removed:
+        return share_answer("delete", fail(404, "share_not_found",
+                                           "This share link does not exist, has expired, or the delete token does not match."), started)
+    response = JSONResponse({"deleted": True}, headers={"cache-control": "no-store", "x-robots-tag": "noindex"})
+    return share_answer("delete", response, started)
 
 
 @app.get("/api/metrics")
@@ -1133,7 +1167,8 @@ def policy_page(name):
                'program, its input or output, your address or your cookie) goes to Sentry, an error-tracking service, so that the problem '
                'can be fixed. See <a href="https://sentry.io/privacy/">Sentry\'s privacy policy</a>.</p>\n') if SENTRY_DSN else ""
     for key, value in (("contact", contact), ("cache_hours", f"{CACHE_HOURS:g}"), ("build_hours", f"{cpp_trace.BUILD_CACHE_HOURS:g}"),
-                       ("share_days", f"{SHARE_DAYS:g}"), ("error_reports", reports)):
+                       ("share_days", f"{SHARE_DAYS:g}"), ("share_visitor_mb", f"{SHARE_VISITOR_BYTES / 1048576:g}"),
+                       ("error_reports", reports)):
         text = text.replace("{{" + key + "}}", value)
     return HTMLResponse(with_acceptance(text), headers={"cache-control": "no-cache"})
 
