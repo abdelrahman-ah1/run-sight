@@ -47,10 +47,12 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice }: {
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice, fullscreen = false, onToggleFullscreen }: {
   scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; cpp?: boolean; onHoverNames?: (names: string[]) => void
   /** Structures the reader chose to draw as a graph instead of a grid, by array id (see ambiguousSpec in structures.ts). */
   graphChoice?: Readonly<Record<string, 'graph'>>; onGraphChoice?: (id: string) => void
+  /** The drawing takes the whole window, with the code floating over it (Replay owns the state and the code window). */
+  fullscreen?: boolean; onToggleFullscreen?: () => void
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -228,7 +230,8 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
     </g>;
   };
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
-  return <section className="panel structures" aria-label="Structures" data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
+  return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
+    data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
     <div className="structures-head"><h2>Structures <small>{structScene
       ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
       : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
@@ -242,7 +245,10 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
           onClick={() => setShowVars(!showVars)}>Variables</button>
         <button type="button" aria-pressed={structView} data-testid="toggle-structure" title="Draw the structure the pointers make, or every object in memory"
           onClick={() => setStructView(!structView)}>Structure view</button>
-        <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button></div></div>
+        <button type="button" onClick={fit}>Fit all</button><button type="button" onClick={() => setZ(1)}>100%</button>
+        {onToggleFullscreen && <button type="button" aria-pressed={fullscreen} data-testid="toggle-fullscreen"
+          title={fullscreen ? 'Back to the page (Esc)' : 'Fill the window with the drawing, with the code floating over it'}
+          onClick={onToggleFullscreen}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</button>}</div></div>
     {/* A uniform rectangle that could be a grid or a graph: the reader picks, per structure. Default is the grid. */}
     {!structScene && ambiguous.length > 0 && onGraphChoice && <div className="structure-choice" role="group" aria-label="How to draw this structure">
       {ambiguous.map((a) => {
