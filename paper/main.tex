@@ -14,31 +14,30 @@
 
 \begin{document}
 
-\title{Code Visualizer: Compact, Sandboxed Execution Recording and Replay of Python and C++ Programs for Novice Programmers}
+\title{RunSight: Compact, Sandboxed Execution Recording and Replay of Python and C++ Programs for Novice Programmers}
 
-% TODO: replace with the real author names, faculty and e-mail addresses.
-\author{\IEEEauthorblockN{Author One, Author Two, Author Three, Supervisor Name}
-\IEEEauthorblockA{\textit{Faculty Of Computer Science}\\
-\textit{MSA University}, Giza, Egypt\\
-\{author.one, author.two, author.three, supervisor\}@msa.edu.eg}}
+\author{\IEEEauthorblockN{Abdelrahman Ahmed Eloraied}
+\IEEEauthorblockA{\textit{Faculty of Computer Science}\\
+\textit{MSA University}, Giza, Egypt}}
 
 \maketitle
 
 \begin{abstract}
-Program visualization tools help novices build a mental model of program execution, but most are built for short
-programs, trust their output without checking it, and cannot safely run untrusted code. This paper presents Code
-Visualizer, an open-source tool that records the execution of Python and C++ programs step by step and replays it
+Program visualization tools help novices build a mental model of program execution. Many are built for short
+programs, rarely check their recordings against expected states, and do not contain untrusted code. This paper
+presents RunSight, a tool that records the execution of Python and C++ programs step by step and replays it
 forward and backward as diagrams of stack frames, heap objects and pointers. Python is recorded with
 \texttt{sys.settrace} and C++ with GDB, into one versioned trace format; C++ runs are paired with an AddressSanitizer
 run whose memory errors are shown on the source lines involved. A compact trace encoding stores each distinct heap
 node once and a changed node as a delta, shrinking heap-heavy recordings 3.9$\times$ (Python) and 5.6$\times$ (C++)
 while keeping every step, so Python runs can record 10,000 steps. Every run executes in a namespace sandbox with no
-network, inside a locked-down container on the public server. Warm sandboxed workers, a repeat-run cache and a
-statically linked traced build cut a small Python run from 40 to 11\,ms of server time and a repeated C++ run from
-0.33 to 0.13\,s, and a load test at three times a pilot's expected peak passed on four cores. Recordings match
-hand-worked states for all 11 reference programs, C++ steps are identical across g++ 11 to 14 for all bundled
-examples, every limit ends in a labelled partial recording, and replay keeps the browser's frame rate up to 10,000
-steps.
+network, inside a container with no capabilities and a read-only file system on the public server. Warm sandboxed
+workers, a repeat-run cache and a statically linked traced build cut a small Python run from 40 to 11\,ms of server
+time and a repeated C++ run from 0.33 to 0.13\,s, and in one load test three times a pilot's expected peak passed on
+four cores. Recordings match hand-worked states for all 11 Python reference programs, C++ steps are identical across
+g++ 11 to 14 for all 10 bundled examples, each enforced run limit ends in a labelled partial recording, and replay
+stayed at the 33.3\,ms frame floor (median) for the measured recordings up to 10,000 steps, with a 95th percentile of
+38.8\,ms for a compact 10,000-step list walk.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -63,15 +62,17 @@ can break in intermediate states. Finally, a tool that runs learners' code on a 
 responsive when a whole class presses Run at once, and a run cut short by a limit must never be shown as a successful
 execution.
 
-This paper presents Code Visualizer, a tool that records Python and C++ programs and lets the user replay them forward
-and backward with breakpoints, watches and dedicated views for arrays, grids, linked lists, trees and graphs. Its
+This paper presents RunSight, a tool that records Python and C++ programs and lets the user replay them forward
+and backward with breakpoints, watches and dedicated views for arrays, grids, linked lists, trees and graphs.
+Record-and-replay is prior art \cite{ocallahan2017}, and Python Tutor already traces on its server and steps in the
+browser; the difference here is that the default shared artifact is the trace file itself, which replays offline. Its
 contributions are:
 \begin{enumerate}
 \item A unified Python and C++ trace format with step-level snapshots of stack frames, heap objects and references,
 including pointers into array cells, with C++ memory-error findings mapped to source lines.
 \item A compact encoding that keeps every step but stores each distinct heap node and stack listing once and a changed
 node as a delta, decoded back to the plain format by the viewer.
-\item A recording service built for public use: a sandbox inside a locked-down container, warm sandboxed workers, a
+\item A recording service built for public use: a sandbox inside a container with no capabilities and a read-only file system, warm sandboxed workers, a
 repeat-run cache, C++ build caching, per-browser limits behind a bot check, and deployments gated on the sandbox
 tests.
 \item An automatic validation approach that checks recorded states, cross-compiler consistency, limit handling and the
@@ -84,8 +85,11 @@ Du Boulay identified understanding what a computer does when it runs a program a
 \cite{sorva2013notional}. Program visualization systems make this machine visible. Sorva et al. surveyed such systems
 and found them often short-lived prototypes, while evaluations largely support their use \cite{sorva2013review}.
 Well-known systems include Jeliot~3 for Java \cite{moreno2004}, UUhistle, which asks learners to simulate execution
-\cite{sorva2010}, and Python Tutor \cite{guo2013}. A meta-study found that how learners use a visualization matters more
-than what it shows \cite{hundhausen2002}, and the engagement taxonomy of Naps et al. ranks viewing below responding,
+\cite{sorva2010}, and Python Tutor \cite{guo2013}, which executes the program once on its server and steps through the
+saved trace in the browser; its shared link holds the source code and step number, while its 2013 paper also
+describes embedding a precomputed trace. A meta-study found mixed experimental evidence for visualization
+effectiveness and weak adoption in mainstream CS education \cite{hundhausen2002}, and the engagement taxonomy of
+Naps et al. ranks viewing below responding,
 changing and constructing \cite{naps2003}. In a study with 829 students, coordinated code, memory and analogy views
 proved more engaging than a single Python Tutor-style view \cite{sibia2025}, and novices switched between running code
 and stepping through it depending on the program \cite{hassan2024}. PLTutor reported learning gains from teaching
@@ -106,10 +110,10 @@ C/C++ traces in an interactive textbook \cite{liu2026}, and DDD draws data struc
 \cite{zeller1996}. Keeping a changing diagram readable relates to the mental-map principle of graph drawing: objects
 that do not change should not move \cite{misue1995}.
 
-Table~\ref{tab:compare} compares Code Visualizer with Python Tutor, based on its documentation \cite{pythontutor}, and
-with conventional debuggers. The gap this work targets is an educational tool for Python and C++ that handles longer
-programs through compact traces, keeps its diagrams correct at every step, reports incomplete captures honestly, and
-can run untrusted code.
+Table~\ref{tab:compare} compares RunSight with Python Tutor, based on its documentation \cite{pythontutor}, and
+with conventional debuggers. This work targets an educational tool for Python and C++ that accepts longer runs
+through compact traces, checks the geometry of every drawn arrow, reports incomplete captures, and isolates untrusted
+code in a sandbox.
 
 \begin{table}[t]
 \caption{Comparison with Existing Tools}
@@ -118,7 +122,7 @@ can run untrusted code.
 \footnotesize
 \begin{tabular}{|p{2.15cm}|p{1.75cm}|p{1.45cm}|p{1.75cm}|}
 \hline
-\textbf{Feature} & \textbf{Python Tutor} & \textbf{GDB / pdb} & \textbf{Code Visualizer} \\ \hline
+\textbf{Feature} & \textbf{Python Tutor} & \textbf{GDB / pdb} & \textbf{RunSight} \\ \hline
 Python and C++ & Yes & Separate tools & Yes \\ \hline
 Backward stepping & Yes & Limited & Yes (saved snapshots) \\ \hline
 Breakpoints and watches in replay & Partial & Live only & Yes \\ \hline
@@ -155,7 +159,7 @@ to start unless the sandbox works.
 \node[box=green!10, right=0.9cm of py, yshift=-0.75cm] (trace) {Trace\\\texttt{codeviz.trace/1.0}\\compact: node pool,\\deltas};
 \node[box=blue!8, right=0.7cm of trace] (replay) {Replay views\\stack, heap, structures,\\call tree, findings};
 \begin{scope}[on background layer]
-\node[group, fit=(py)(cpp)(asan), label={[font=\footnotesize\itshape]above:bubblewrap sandbox per run, in a locked-down container}] (sb) {};
+\node[group, fit=(py)(cpp)(asan), label={[font=\footnotesize\itshape]above:bubblewrap sandbox per run, in a restricted container}] (sb) {};
 \end{scope}
 \draw[arr] (editor) -- (api);
 \draw[arr] (api.east) -- ++(0.35,0) |- (py.west);
@@ -166,7 +170,7 @@ to start unless the sandbox works.
 \draw[arr] (asan.east) -- ++(0.35,0) |- (trace.west);
 \draw[arr] (trace) -- (replay);
 \end{tikzpicture}
-\caption{Architecture of Code Visualizer: one run from the editor to the replay views}
+\caption{Architecture of RunSight: one run from the editor to the replay views}
 \label{fig:arch}
 \end{figure*}
 
@@ -178,6 +182,13 @@ event. Values are scalars, references, opaque values or truncated values. A refe
 persists across steps, so a mutated list keeps its identifier and two aliases share one. A C++ pointer into an array
 records the array and the cell, so the arrow ends on that cell. A new meaning for an existing field requires a new major
 version, while optional fields can be added without one, so older recordings still open.
+
+A recording is a file. A shared recording is stored as a gzip file on disk and served read-only at
+\texttt{/s/<id>} (and embedded at \texttt{/embed/<id>}), so replay needs no server execution and the file opens offline.
+A link can open at a step with \texttt{\#step=<n>}; a link that cannot be honoured still opens a real step. The viewer
+accepts only the schema string \texttt{codeviz.trace/1.0} and refuses files over 20\,MiB or more than 10,000 events.
+Storage has a bounded pool and a per-visitor cap; when either is full, a save is refused and nothing is deleted
+implicitly, so a link that was sent keeps working until it expires or its maker deletes it.
 
 \subsection{Python Recorder}
 The Python recorder runs the program on CPython~3.12 under \texttt{sys.settrace} \cite{python312}, keeping only frames
@@ -203,7 +214,7 @@ signed overflow and leaks) are attached to the trace with the source lines invol
 
 \subsection{Compact Trace Encoding}
 A plain trace repeats unchanged state at every step. Instead of storing sparse checkpoints and rebuilding the steps in
-between, as record-and-replay systems do \cite{lewis2003,pothier2009}, Code Visualizer keeps every step and removes the
+between, as record-and-replay systems do \cite{lewis2003,pothier2009}, RunSight keeps every step and removes the
 repetition. In the \texttt{node-pool/2} encoding each distinct heap node is stored once in a pool, compared by its full
 canonical text, and each event's heap maps identifiers to pool positions; distinct frame lists are pooled the same way,
 and program output is stored once with a per-step length. \texttt{node-pool/3} additionally stores a new version of an
@@ -215,7 +226,9 @@ recording is converted after the run. The backend sends whichever form is smalle
 \subsection{Replay and Layout Stability}
 Replay works only on saved snapshots and never re-runs the program, so moving to any step is a lookup. Breakpoints and
 watches work in both directions. Structure views detect arrays, grids, linked lists, trees and graphs: trees use a
-tidy-tree layout and graphs a layered layout with crossing reduction. Following the mental-map principle
+tidy-tree layout and graphs a layered layout with crossing reduction. A 0/1 grid can be read as a matrix or as a
+graph; static analysis cannot decide, so the panel offers both views per structure, and switching changes only the
+drawing of the same snapshot. Following the mental-map principle
 \cite{misue1995}, each object keeps its position from the previous step unless it would move more than half a slot or
 overlap a neighbour. Fig.~\ref{fig:ui} shows the replay screen during a linked-list reversal.
 
@@ -263,10 +276,10 @@ second. A new version starts on the idle one of two copies and must pass the san
 Python and a C++ run and header checks before visitors move to it; the old copy stays for rollback.
 
 \subsection{Evaluation Method}
-The evaluation measures correctness and cost, not learning gains. Correctness is checked at four levels: (1) the 11
+The evaluation measures correctness and cost, not learning gains, and it does not compare RunSight with other tools. Correctness is checked at four levels: (1) the 11
 Python reference programs are compared with expected states worked out by hand, never copied from tracer output;
-(2) C++ step sequences are compared across g++ 11, 12, 13 and 14; (3) every limit is triggered deliberately and its
-outcome checked; and (4) a browser test drives the real interface over 43 Python and C++ programs, and at up to 40
+(2) C++ step sequences are compared across g++ 11, 12, 13 and 14; (3) each enforced limit is triggered deliberately
+and its outcome checked; and (4) a browser test drives the real interface over 43 Python and C++ programs, and at up to 40
 sampled steps per program checks that every drawn arrow starts on its own source box and ends within 6 pixels of its
 target. Cost is measured as recording time, trace size, encoding savings, C++ latency, sandbox overhead and replay
 speed. Server speed is timed from the client side of a public-mode server, with input no other run had,
@@ -275,18 +288,22 @@ one address, half C++ and 30\% repeats, at 9 runs/s for 60\,s, three times a one
 passes when 99\% of runs succeed and 95\% finish within 1\,s (Python) and 3\,s (C++). It ran against the
 deployment's containers, the serving one limited to four or two cores. All measurements ran on one machine:
 Linux~6.18 (x86-64), 4 CPUs, Python~3.12.3, g++~13.3, GDB~15.1, bubblewrap~0.9 and headless Chromium. The full suite
-comprises 314 backend tests, 447 unit tests and 220 browser tests, the latter run in Chromium, Firefox and WebKit.
+comprises 480 backend tests, 633 frontend unit tests (632 pass, 1 skipped) and 264 browser tests per engine, run in
+Chromium, Firefox and WebKit (792 runs, 1,377 distinct tests).
 
 \section{Experimental Results \& Discussion}
 
 \subsection{Correctness}
 All 11 Python reference programs matched their hand-worked states, covering scalars, loops, recursion, aliasing,
-shallow copies, cycles, output, exceptions and timeouts, and all 29 Python tracer tests passed. For C++, all 10 bundled
-examples produced identical steps with g++ 11.5, 12.4, 13.3 and 14.2 (Table~\ref{tab:compilers}). Over the larger set of
-36 C++ test programs, results were identical with g++ 11, 13 and 14; with g++ 12 one program differs because that
-compiler attributes part of a statement to the closing line of the function. The sandbox tests confirmed that a Python
-or C++ program cannot open a network connection, read or write files outside its run, see other processes or create
-namespaces, and that the compiler cannot \texttt{\#include} a file outside the run.
+shallow copies, cycles, output, exceptions and timeouts, and all 29 Python tracer tests passed. For C++, correctness
+rests on cross-compiler agreement and two hand-worked step checks (a recursive call and a library call), not on a full
+hand-worked reference trace. All 10 bundled examples produced identical steps with g++ 11.5, 12.4, 13.3 and 14.2
+(Table~\ref{tab:compilers}). Over the larger set of 36 C++ test programs, results were identical with g++ 11, 13 and
+14; with g++ 12 one program differs because that compiler attributes part of a statement to the closing line of the
+function. The sandbox tests confirmed that, under test, a Python or C++ program cannot open a network connection, read
+or write files outside its run, see other processes or create namespaces, and that the compiler cannot
+\texttt{\#include} a file outside the run. These tests check that isolation works as configured; they do not prove
+containment against a determined attacker.
 
 \begin{table}[t]
 \caption{C++ Step Consistency Across Compilers}
@@ -305,10 +322,18 @@ g++-14 & 14.2.0 & 10 / 10 & 36 / 36 \\ \hline
 \end{table}
 
 \subsection{Limits and Failure Reporting}
-Table~\ref{tab:limits} shows that each of the 11 limits tried ends the run with a status and a field naming the limit,
-and that the steps recorded before it are kept, so a partial run still replays and is never shown as complete. Memory
-exhaustion is reported as an error with the memory limit, because the allowance is shared by the program and the
-recorder. The number of steps kept before a time limit depends on the machine.
+Table~\ref{tab:limits} shows the 10 enforced limits and one cap on snapshot size. Each enforced limit ends the run
+with a status and a field naming the limit, and the steps recorded before it are kept, so a partial run still replays
+and is never shown as complete. The snapshot heap cap behaves differently: a snapshot draws at most 300 heap nodes
+and reports the rest as \texttt{unreached\_heap} (62 objects, 13,424 bytes in the test run), and the run ends
+\texttt{ok} with \texttt{limit\_hit} null. Memory exhaustion is reported as an error with the memory limit, because
+the allowance is shared by the program and the recorder. The number of steps kept before a time limit depends on the
+machine.
+
+Production limits are wider than the test values in Table~\ref{tab:limits}: Python allows 2,000 events by default and
+up to 10,000 on request, C++ allows at most 2,000 events, the wall-clock limit is 2.0\,s up to 2,000 events and
+5.0\,s above that, the recorder stops at 16\,MiB of trace, and the viewer refuses files over 20\,MiB or more than
+10,000 events.
 
 \begin{table}[t]
 \caption{Outcome When Each Limit Is Reached}
@@ -319,7 +344,7 @@ recorder. The number of steps kept before a time limit depends on the machine.
 \hline
 \textbf{Language} & \textbf{Limit} & \textbf{Status} & \textbf{Steps kept} \\ \hline
 \multirow{6}{*}{Python} & Events (10) & trace\_limit & 10 \\ \cline{2-4}
- & Objects (300) & trace\_limit & 303 \\ \cline{2-4}
+ & Snapshot heap (cap 300) & ok & 6,572 \\ \cline{2-4}
  & Stack depth (32) & trace\_limit & 65 \\ \cline{2-4}
  & Output (100 chars) & output\_limit & 7 \\ \cline{2-4}
  & Wall time (0.4\,s) & timeout & 2 \\ \cline{2-4}
@@ -387,7 +412,11 @@ Called directly, the C++ recorder took 1.25\,s for a new program that includes \
 contest-style code usually does, when nothing was cached, because the whole standard library is compiled twice; with
 the precompiled header it took 0.46\,s, and repeating it took 0.12\,s because both builds are reused. The sandbox
 added 4\,ms to a Python run from a fresh worker (18 to 22\,ms) and 7\,ms to a repeated C++ run (133 to 140\,ms),
-about 5\%; a warm worker starts its sandbox before the request arrives.
+about 5\%; a warm worker starts its sandbox before the request arrives. In a live re-test of the public server, a
+fresh C++ program with \texttt{<bits/stdc++.h>} took 13.9 to 41.9\,s, and warm runs settled near 0.45\,s. The
+suspected cause is a precompiled header stored in a container temporary folder that each redeploy wiped. This
+re-test comes from a memory record and was not repeated for this paper, so the 521\,ms value in Table~\ref{tab:speed}
+is a local bench, not a live-server figure.
 
 \subsection{Server Speed and Capacity}
 Table~\ref{tab:speed} compares the code before and after the changes of Section~\ref{sec:start}, timed with the same
@@ -395,9 +424,10 @@ bench on the same machine. Small Python runs became 3.6$\times$ faster and four 
 repeated C++ run became 2.4$\times$ faster, and a second visitor running the same program is answered from memory in
 1\,ms. Long C++ runs gained least, because GDB still stops at every line, so the C++ step limit stays at 2,000.
 
-In the load test, all 552 runs succeeded on four cores, with 95\% finished within 0.35\,s (Python) and 1.30\,s (C++).
+In one load test, all 552 runs succeeded on four cores, with 95\% finished within 0.35\,s (Python) and 1.30\,s (C++).
 With two cores the same load failed, as 21\% of runs were refused after 20\,s in the queue, but half the load passed
-(95th percentiles 0.28\,s and 2.14\,s). None of 391 requests failed during a switch between the two copies under load.
+(95th percentiles 0.28\,s and 2.14\,s). In the deployment test, none of 391 requests failed during a switch between the
+two copies under load.
 
 \begin{table}[t]
 \caption{Server Speed Before and After the Changes of Section~\ref{sec:start}}
@@ -411,22 +441,24 @@ Small Python run (35 steps) & 40\,ms & 11\,ms \\ \hline
 Python loop (1,806 steps) & 181\,ms & 101\,ms \\ \hline
 Small Python runs per second, 4 cores & 83 & 146 \\ \hline
 Repeated C++ run (22 steps) & 327\,ms & 134\,ms \\ \hline
-New program with \texttt{<bits/stdc++.h>} & 790\,ms & 521\,ms \\ \hline
+New program with \texttt{<bits/stdc++.h>} & 790\,ms & 521\,ms$^{*}$ \\ \hline
 2,000 heap-heavy C++ steps & 3.46\,s & 3.16\,s \\ \hline
 Same program, second visitor & 40\,ms & 1.0\,ms \\ \hline
 Click Run to first picture (Python) & 88\,ms & 54\,ms \\ \hline
 First-screen JavaScript (gzip) & 126\,KB & 86\,KB \\ \hline
+\multicolumn{3}{l}{$^{*}$Live re-test: 13.9--41.9\,s fresh, warm near 0.45\,s.} \\ \hline
 \end{tabular}
 \end{table}
 
 \subsection{Replay Responsiveness and Layout Checks}
 Replay was measured in a production build by timing each step until two animation frames later, so 33.3\,ms is the
-floor of the method at 60\,Hz. On a normal CPU, stepping, jumping to the first or last step and seeking stayed at that
-floor for all recordings (Table~\ref{tab:replay}): a step reads one snapshot and lays out one scene, so the length of a
-recording does not slow it down. The 10,000-step list recording opened in 0.72\,s, with one long task while it was
-read and checked. With the CPU throttled six times to imitate a weak laptop,
-the 3.4\,MB linked-list recording stepped in 67\,ms (median) and 132\,ms (95th percentile), slower but usable. The
-arrow-geometry check passed for all 43 programs in all three browsers.
+floor of the method at 60\,Hz. On a normal CPU, the median time to step, jump to the first or last step and seek
+stayed at that 33.3\,ms floor for all recordings in Table~\ref{tab:replay}; a step reads one snapshot and lays out one
+scene, so step count alone does not slow it down. The compact 10,000-step list walk had a 95th percentile of
+38.8\,ms. The 10,000-step list recording opened in 0.72\,s, with one long task while it was read and checked. With the
+CPU throttled six times to imitate a weak laptop, the 3.4\,MB linked-list recording stepped in 67\,ms (median) and
+132\,ms (95th percentile), slower but still usable. The arrow-geometry check passed for all 43 programs in all three
+browsers.
 
 \begin{table}[t]
 \caption{Replay Responsiveness in the Browser}
@@ -448,14 +480,15 @@ List walk (compact) & 10,000 & 721 & 33.4 / 38.8 & 146 \\ \hline
 \end{table}
 
 \subsection{Discussion and Limitations}
-The results support the objectives directly: recordings are correct and consistent across compilers, incomplete
-captures are always labelled, long recordings replay at frame rate, and the server meets its load target. Trace
-size remains the main cost: it grows with the visible heap at every step, and the compact encoding reduces it only when
-state is shared between steps. The deployment makes one trade-off: bubblewrap needs user namespaces and mounts that
+The results support the objectives: Python recordings match hand-worked states, C++ steps agree across compilers,
+incomplete captures are labelled, the measured recordings replay at or near the frame floor, and the server met its
+load target in one test. Trace size remains the main cost: it grows with the visible heap at every step, and the
+compact encoding reduces it only when state is shared between steps. The deployment makes one trade-off: bubblewrap needs user namespaces and mounts that
 Ubuntu's AppArmor defaults block, so the containers run without AppArmor, relying on the seccomp filter and the ban on
-namespaces inside a run. The evaluation has clear limits. It ran
+namespaces inside a run. The sandbox tests show that isolation works against the tested escapes; they do not show
+that a determined attacker cannot escape. The evaluation has limits. It ran
 on one machine, including the load test, whose runs all came from one address; it covers programs chosen to grow along
-one dimension; and it does not measure learning. In the engagement taxonomy \cite{naps2003}, controlling the
+one dimension; it does not compare RunSight with other tools; and it does not measure learning. In the engagement taxonomy \cite{naps2003}, controlling the
 stepping, breakpoints and watches remain forms of viewing, while the prediction mode reaches the responding level; the
 changing and constructing levels would need tasks such as editing the state or drawing the next diagram.
 
@@ -466,14 +499,18 @@ runs can reach 5,000 steps; unpacking long recordings off the browser's main thr
 10,000-step recording needs; limits shared across servers; and an AppArmor profile for the containers.
 
 \section{Conclusion}
-This paper presented Code Visualizer, a tool that records Python and C++ executions into one trace format and replays
+This paper presented RunSight, a tool that records Python and C++ executions into one trace format and replays
 them backward and forward as diagrams of frames, heap objects and pointers, with memory-error findings for C++. A compact
-encoding reduces heap-heavy traces 3.9 to 5.6$\times$ without dropping steps, and a namespace sandbox adds only 4 to
-7\,ms per run, inside a locked-down container on the public server. The evaluation showed correct recordings for all
-reference programs, identical C++ steps across four compiler versions, labelled partial recordings for every limit,
-server times of 11\,ms for a small Python run and 0.13\,s for a repeated C++ run, a passed load test at three times a
-pilot's peak, and replay at the browser's frame rate. These properties make the tool suitable for longer programs and
-for public use in programming courses, and provide a basis for a classroom study of its effect on learning.
+encoding reduces heap-heavy traces 3.9 to 5.6$\times$ without dropping steps, and a namespace sandbox adds 4 to
+7\,ms per run, inside a container with no capabilities and a read-only file system on the public server. The evaluation
+showed Python recordings that match hand-worked states for all 11 reference programs, identical C++ steps across four
+compiler versions for all 10 bundled examples (with one known g++ 12 difference over 36 test programs), labelled partial
+recordings for each enforced limit, server times of 11\,ms for a small Python run and 0.13\,s for a repeated C++ run,
+a passed load test at three times a pilot's peak, and replay at the 33.3\,ms frame floor (median) for the measured
+recordings. Replay stayed near that floor up to 10,000 steps, with a 95th percentile of 38.8\,ms for the compact
+10,000-step list walk. These properties make the tool usable for longer programs and for public courses, and give a
+basis for a classroom study of its effect on learning. The paper does not show a learning gain or a comparison with
+other tools.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
