@@ -494,7 +494,8 @@ def _cv_get(container, index):
     return container[index]
 
 
-def _cv_set(container, index, value):
+def _cv_set(value, container, index):
+    # The value comes first because Python evaluates the right-hand side before the container and the index.
     ACCESS.note(container, index, "write", sys._getframe(1).f_lineno)
     container[index] = value
     return value
@@ -644,11 +645,23 @@ for _name in dir(_ast):
         setattr(ast, _name, getattr(_ast, _name))
 
 
+def _pure(node):
+    """True when evaluating this expression twice cannot be seen: a name, a literal, or a tuple or list of them.
+    A call, an attribute (a property can do work) and a subscript (a mapping can be a class) are not pure."""
+    if isinstance(node, (ast.Name, ast.Constant)):
+        return True
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return all(_pure(e) for e in node.elts)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)) and _pure(node.operand):
+        return True
+    return False
+
+
 class AccessTransform(ast.NodeTransformer):
-    """v[i] -> _cv_get(v, i); v[i] = x -> _cv_set(v, i, x); v[i] += x -> note, then the original statement;
-    for x in seq -> for __cv_index__, x in _cv_enum(seq) plus one note. Slices, del, chained assignment, attribute
-    access and `for x in expr` where expr is not a bare name are left alone (documented false negatives). Every
-    rewritten node keeps its original line, so stepping does not move."""
+    """v[i] -> _cv_get(v, i); v[i] = x -> _cv_set(x, v, i); v[i] += x -> note, then the original statement, only when
+    v and i are side-effect free; for x in seq -> for __cv_index__, x in _cv_enum(seq) plus one note. Slices, del,
+    chained assignment, attribute access and `for x in expr` where expr is not a bare name are left alone (documented
+    false negatives). Every rewritten node keeps its original line, so stepping does not move."""
 
     def visit_Subscript(self, node):
         self.generic_visit(node)
@@ -658,7 +671,9 @@ class AccessTransform(ast.NodeTransformer):
         return ast.copy_location(call, node)
 
     # obj.field: a read or a plain assignment is rewritten for any object expression (the value is passed first, so the
-    # order stays the original's); `+=` only for a plain `name.field`, because the note and the update would evaluate it twice. Names the compiler mangles (__x) and dunders are left alone: getattr would not mangle them.
+    # order stays the original's); `+=` only for a plain `name.field`, because the note and the update would evaluate it
+    # twice. `v[i] += x` is noted the same way, only when `v` and `i` are side-effect free. Names the compiler mangles
+    # (__x) and dunders are left alone: getattr would not mangle them.
     @staticmethod
     def _plain_attr(t):
         return isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and not t.attr.startswith("__")
@@ -692,7 +707,7 @@ class AccessTransform(ast.NodeTransformer):
         if len(node.targets) == 1:
             t = node.targets[0]
             if isinstance(t, ast.Subscript) and not isinstance(t.slice, ast.Slice):
-                call = ast.Call(func=ast.Name(id="_cv_set", ctx=ast.Load()), args=[t.value, t.slice, node.value], keywords=[])
+                call = ast.Call(func=ast.Name(id="_cv_set", ctx=ast.Load()), args=[node.value, t.value, t.slice], keywords=[])
                 return ast.copy_location(ast.Expr(value=call), node)
         return node
 
@@ -702,7 +717,7 @@ class AccessTransform(ast.NodeTransformer):
         if self._plain_attr(t):
             note = ast.Expr(value=ast.Call(func=ast.Name(id="_cv_augattr", ctx=ast.Load()), args=[t.value, ast.Constant(t.attr)], keywords=[]))
             return [ast.copy_location(note, node), node]
-        if isinstance(t, ast.Subscript) and not isinstance(t.slice, ast.Slice):
+        if isinstance(t, ast.Subscript) and not isinstance(t.slice, ast.Slice) and _pure(t.value) and _pure(t.slice):
             note = ast.Expr(value=ast.Call(func=ast.Name(id="_cv_aug", ctx=ast.Load()), args=[t.value, t.slice], keywords=[]))
             return [ast.copy_location(note, node), node]
         return node
