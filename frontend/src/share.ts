@@ -33,6 +33,24 @@ export function shareExpiryText(iso: string): string {
   return `This link works until ${new Date(ms).toISOString().slice(0, 10)} (UTC).`;
 }
 
+// The delete token for a link this browser made. It is the only permission the server accepts for an early delete, so
+// it stays in this browser: never in the URL (a link is shared, its token is not), never sent anywhere but the delete call.
+function deleteKey(id: string): string {
+  return `codeviz.share.delete.${id}`;
+}
+
+export function rememberDeleteToken(id: string, token: string): void {
+  try { localStorage.setItem(deleteKey(id), token); } catch { /* storage blocked: the button stays on the page that made the link */ }
+}
+
+export function recallDeleteToken(id: string): string {
+  try { return localStorage.getItem(deleteKey(id)) ?? ''; } catch { return ''; }
+}
+
+export function forgetDeleteToken(id: string): void {
+  try { localStorage.removeItem(deleteKey(id)); } catch { /* nothing to remove */ }
+}
+
 function attr(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
