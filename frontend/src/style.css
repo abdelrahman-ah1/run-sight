@@ -702,3 +702,10 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 /* Feature 5: embed page. A compact bar with the full-view link takes the place of the page header. */
 .embed-bar { display:flex; align-items:center; justify-content:space-between; gap:8px 16px; flex-wrap:wrap; margin-bottom:12px; }
 .embed-bar a { color:var(--accent); font-size:13px; font-weight:500; }
+
+
+/* Share links: the visitor-cap confirmation. Two buttons that wrap at 360px, and a warning that reads as one line. */
+.share-confirm { border:1px solid var(--panel-line); border-radius:12px; background:var(--panel); padding:10px 12px; }
+.share-confirm .warning { margin:0 0 8px; overflow-wrap:anywhere; }
+.share-confirm-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.share-confirm-row button { min-height:40px; padding:6px 14px; max-width:100%; }
