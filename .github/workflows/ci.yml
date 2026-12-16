@@ -14,7 +14,19 @@ jobs:
       # System Python 3.12, not setup-python: setup-python puts its own libpython on LD_LIBRARY_PATH, and Ubuntu's gdb
       # then runs its embedded Python against a mixed install: every C++ trace died with "No module named 'math'".
       # g++-11 and g++-14 next to Ubuntu's default g++ 13: the C++ step test runs with each (see CPP_LIMITS.md).
-      - run: sudo apt-get update && sudo apt-get install -y g++ gdb python3-venv g++-11 g++-14 bubblewrap
+      # security.ubuntu.com and archive.ubuntu.com can serve an index that disagrees with the pool for a minute
+      # ("File has unexpected size ... Mirror sync in progress?", or a 404 on a version the index still names), and one
+      # such minute used to cost the whole job its 30-minute timeout. A fresh index plus one more try costs seconds.
+      - run: |
+          set +e
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y g++ gdb python3-venv g++-11 g++-14 bubblewrap
+            status=$?
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            echo "apt attempt $i failed with $status; retrying after a fresh index" >&2
+            sleep 10
+          done
+          exit 1
       # bubblewrap sandboxes every run (sandbox.py). Ubuntu 24.04 restricts the user namespaces it needs; allow them.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt pytest
