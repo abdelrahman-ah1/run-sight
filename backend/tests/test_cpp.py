@@ -50,6 +50,31 @@ def heap_chain(event, start_ref, field="next"):
     return out
 
 
+class Scanner(unittest.TestCase):
+    """What the scanner refuses before anything is compiled. The reader needs no toolchain for this: it reads text."""
+
+    def kinds(self, source):
+        return [(d["kind"], d["line"]) for d in cpp_trace.scan_source(source)]
+
+    def test_a_bare_thread_name_after_using_namespace_std_is_refused(self):
+        # `using namespace std;` puts thread, jthread and async in their bare form, where the std:: pattern cannot see them:
+        # a program that starts a second thread was being traced as one thread.
+        for line in ("thread t;", "jthread j;", "auto f = async(g);"):
+            found = self.kinds("#include <cstdio>\nusing namespace std;\nint main() { %s return 0; }\n" % line)
+            self.assertIn(("threads", 3), found, line)
+
+    def test_a_thread_word_without_using_namespace_std_is_left_alone(self):
+        self.assertEqual(self.kinds("#include <cstdio>\nint main() { int thread = 3; return thread - 3; }\n"), [])
+
+    def test_the_std_thread_is_named_once(self):
+        found = self.kinds("#include <cstdio>\nusing namespace std;\nint main() { std::thread t; return 0; }\n")
+        self.assertEqual(found, [("threads", 3)])
+
+    def test_a_thread_in_a_comment_or_a_string_is_not_a_thread(self):
+        source = ('// thread t;\n#include <cstdio>\nusing namespace std;\nint main() { const char* s = "async(f)"; return s[0] == 0; }\n')
+        self.assertEqual(self.kinds(source), [])
+
+
 @unittest.skipUnless(HAVE_TOOLS, "g++ and gdb are required for the C++ tracer tests")
 class Supported(unittest.TestCase):
     def test_linked_list_swap(self):
@@ -172,6 +197,31 @@ class Supported(unittest.TestCase):
         left = last_line["heap"][root["fields"]["left"]["id"]]
         right = last_line["heap"][root["fields"]["right"]["id"]]
         self.assertEqual((root["fields"]["k"]["value"], left["fields"]["k"]["value"], right["fields"]["k"]["value"]), (5, 2, 8))
+
+    def test_a_container_cut_short_still_reports_its_real_length(self):
+        # A node holds at most MAX_ITEMS (40) items, so a 100-item container is cut short. What it must not do is
+        # report 41 (the items captured, plus one): the length is the container's own, read from its printer.
+        source = ("#include <cstdio>\n"
+                  "#include <queue>\n"
+                  "#include <vector>\n"
+                  "int main() {\n"
+                  "  std::vector<int> v(100);\n"
+                  "  std::queue<int> q;\n"
+                  "  for (int i = 0; i < 100; i++) { v[i] = i; q.push(i); }\n"
+                  "  int total = (int)v.size() + (int)q.size();\n"
+                  "  printf(\"%d\\n\", total);\n"
+                  "  return 0;\n"
+                  "}\n")
+        r = cpp_trace.capture_cpp(source)
+        self.assertEqual((r["status"], r["complete"]), ("ok", True))
+        self.assertEqual(r["stdout"], "200\n")
+        ev = next(e for e in r["events"] if e["event"] == "line" and e["line"] == 8)
+        local = ev["frames"][-1]["locals"]
+        for name in ("v", "q"):                                  # a vector, and an adaptor read through its container
+            node = ev["heap"][local[name]["id"]]
+            self.assertTrue(node.get("truncated"), name)
+            self.assertEqual(len(node["items"]), 40, name)       # the capture stopped at MAX_ITEMS
+            self.assertEqual(node["length"], 100, name)          # and still says how long it really is
 
     def test_stdin(self):
         r = run("stdin_echo", stdin="Ada\n")

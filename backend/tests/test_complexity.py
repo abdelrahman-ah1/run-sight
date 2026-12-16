@@ -169,6 +169,34 @@ class Classes(unittest.TestCase):
         self.assertFalse(r["known"])
         self.assertIn("same size", r["refused"]["reason"])
 
+    def test_a_counter_beside_the_loop_s_own_counter_does_not_decide_the_shape(self):
+        # The test reads `i`, and `i *= 2` is what moves it: `count += 1` in front of it says nothing about the count.
+        r = analyze("n = int(input())\ni = 1\ncount = 0\nwhile i < n:\n    count += 1\n    i *= 2\nprint(count)\n")
+        self.assertTrue(r["known"], r.get("refused"))
+        self.assertEqual(r["class"], "log n")
+
+    def test_popping_the_first_item_of_a_list_costs_a_shift(self):
+        # `a.pop()` takes the last item in one step; `a.pop(0)` moves every item after it down by one.
+        first = analyze("n = int(input())\na = list(range(n))\nfor i in range(n):\n    a.pop(0)\nprint(len(a))\n")
+        self.assertTrue(first["known"], first.get("refused"))
+        self.assertEqual({l["line"]: l["class"] for l in first["lines"]}[4], "n²")
+        last = analyze("n = int(input())\na = list(range(n))\nfor i in range(n):\n    a.pop()\nprint(len(a))\n")
+        self.assertTrue(last["known"], last.get("refused"))
+        self.assertEqual({l["line"]: l["class"] for l in last["lines"]}[4], "n")
+
+    def test_a_deque_imported_from_collections_is_charged_not_refused(self):
+        # The standard BFS opening: `from collections import deque` then `q = deque()`.
+        source = ("from collections import deque\nn = int(input())\nq = deque()\nq.append(0)\n"
+                  "for i in range(n):\n    q.popleft()\nprint(len(q))\n")
+        r = analyze(source)
+        self.assertTrue(r["known"], r.get("refused"))
+        self.assertEqual(r["class"], "n")
+
+    def test_a_deque_the_file_never_imported_is_still_refused(self):
+        r = analyze("n = int(input())\nq = deque()\nfor i in range(n):\n    q.popleft()\nprint(n)\n")
+        self.assertFalse(r["known"])
+        self.assertIn("deque()", r["refused"]["reason"])
+
     def test_a_program_that_does_not_parse_is_refused_not_raised(self):
         r = analyze("def broken(:\n")
         self.assertFalse(r["known"])

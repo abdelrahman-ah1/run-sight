@@ -273,6 +273,15 @@ class Reader:
         raise Refuse(line, f"the cost of '{obj}.{method}()' is not in the table for a {kind}")
 
     # -- walking
+    def record(self, line: int, shape: Shape, why: str):
+        """The costliest thing on a line wins it: one line can hold a loop and a statement after it
+        (`for (...) x += 1; y += 2;`), and the loop's count is the line's count, so the statement must not overwrite it
+        with a smaller shape. On a tie the later record wins, so the operation on the loop's own line keeps its reason
+        (`push_back() on a vector`) instead of reading as the loop alone."""
+        seen = self.lines.get(line)
+        if seen is None or rank(shape) >= rank(seen[0]):
+            self.lines[line] = (shape, why)
+
     def walk(self, lo: int, hi: int, mult: Shape, why: str):
         toks, i = self.toks, lo
         while i < hi:
@@ -304,7 +313,7 @@ class Reader:
                     raise Refuse(tok.line, "a for header the reader does not know")
                 body_lo, body_hi, i = self.body(i, close + 1, hi)
                 inside = mul(mult, shape)
-                self.lines[tok.line] = (inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
+                self.record(tok.line, inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
                 self.walk(body_lo, body_hi, inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
                 continue
             if tok.text == "while" and i + 1 < hi and toks[i + 1].text == "(":
@@ -317,7 +326,7 @@ class Reader:
                     raise Refuse(tok.line, "a while whose counter does not move by a fixed step")
                 shape = self.loop_shape(cond_lo, close, body_lo, body_hi, tok.line)
                 inside = mul(mult, shape)
-                self.lines[tok.line] = (inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
+                self.record(tok.line, inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
                 self.walk(body_lo, body_hi, inside, f'inside a loop that runs {label(shape)} times' + (f', {why}' if why else ''))
                 continue
             if tok.text == "if":
@@ -325,7 +334,7 @@ class Reader:
                 if close is None:
                     raise Refuse(tok.line, "an if with no condition")
                 got = self.call_shape(i + 2, close, tok.line)
-                self.lines[tok.line] = (mul(mult, got[0]) if got else mult, got[1] if got else why)
+                self.record(tok.line, mul(mult, got[0]) if got else mult, got[1] if got else why)
                 body_lo, body_hi, i = self.body(i, close + 1, hi)
                 self.walk(body_lo, body_hi, mult, why)
                 continue
@@ -339,9 +348,9 @@ class Reader:
                 end += 1
             got = self.call_shape(i, end, tok.line)
             if got is None:
-                self.lines[tok.line] = (mult, why)
+                self.record(tok.line, mult, why)
             else:
-                self.lines[tok.line] = (mul(mult, got[0]), got[1] + (f', {why}' if why else ''))
+                self.record(tok.line, mul(mult, got[0]), got[1] + (f', {why}' if why else ''))
             i = end + 1
 
 

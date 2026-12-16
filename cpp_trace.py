@@ -60,6 +60,10 @@ UNSUPPORTED = [
     (r"\b(asm|__asm__|__asm)\s*(volatile\s*)?\(", "assembly", "Inline assembly is not supported."),
 ]
 INCLUDE = re.compile(r'#\s*include\s*([<"])([^>"\n]*)[>"]')
+# `using namespace std;` brings the thread names into the bare form (`thread t(f)`, `jthread j(f)`, `async(f)`), which the
+# std:: pattern above cannot see. Only the std names follow a using-directive: `thread` alone is still just a word.
+USING_STD = re.compile(r'\busing\s+namespace\s+std\s*;')
+BARE_THREAD = re.compile(r'\b(thread|jthread|async)\b\s*[A-Za-z_(<{&*]')
 
 
 def strip_comments_and_strings(text):
@@ -90,6 +94,7 @@ def scan_source(source):
     """Return a list of diagnostics for unsupported features, or []."""
     found = []
     clean = strip_comments_and_strings(source)
+    using_std = bool(USING_STD.search(clean))
     for lineno, (raw, line) in enumerate(zip(source.splitlines(), clean.splitlines()), 1):
         m = INCLUDE.search(raw)
         if m and line.lstrip().startswith("#"):
@@ -101,10 +106,17 @@ def scan_source(source):
             if name.startswith("/") or ".." in name:
                 found.append(diag("scanner", "error", "include-path", lineno, "Include paths that leave the standard library are not supported."))
                 continue
+        before = len(found)
         for pattern, kind, message in UNSUPPORTED:
             mm = re.search(pattern, raw if pattern.startswith("#") else line)
             if mm and (not pattern.startswith("#") or line.lstrip().startswith("#")):
                 found.append(diag("scanner", "error", kind, lineno, message.format(*(g for g in mm.groups() if g) or [mm.group(0)])))
+        if using_std and len(found) == before:               # one diagnostic per line: std::thread is already named above
+            bare = BARE_THREAD.search(line)
+            if bare:
+                found.append(diag("scanner", "error", "threads", lineno,
+                                  "Multi-threaded programs are not supported (%s, brought in by `using namespace std`). "
+                                  "The tracer follows one thread." % bare.group(1)))
     return found[:MAX_DIAGNOSTICS]
 
 

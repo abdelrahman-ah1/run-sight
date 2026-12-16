@@ -167,7 +167,10 @@ if ! through_caddy; then
 fi
 if [ -n "$ACTIVE" ] && [ "$ACTIVE" != "$IDLE" ]; then
   say "Stopping the $ACTIVE copy (runs in progress finish first)..."
-  compose stop -t 35 "$ACTIVE"
+  # The image shuts down gracefully for 50 s (Dockerfile's --timeout-graceful-shutdown, compose.yaml's
+  # stop_grace_period), so the stop timeout has to outlast that: at 35 s Docker sent SIGKILL into the middle of the runs
+  # this line promises to let finish.
+  compose stop -t 55 "$ACTIVE"
   if ! through_caddy; then                                   # the switch did not take: put the old copy back
     compose start "$ACTIVE" && point_caddy_at "$ACTIVE" || true
     die "The site did not answer through the $IDLE copy, so visitors are back on $ACTIVE."

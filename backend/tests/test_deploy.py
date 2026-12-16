@@ -51,6 +51,18 @@ class DeployKit(unittest.TestCase):
         self.assertIn("- shares:/var/lib/codeviz/shares", compose)
         self.assertRegex(compose, r"volumes:\n  builds:\n  shares:\n")
 
+    def test_the_stop_timeout_outlasts_the_image_s_graceful_shutdown(self):
+        # `compose stop -t N` sends SIGKILL after N seconds. The image asks uvicorn to shut down gracefully for 50 s and
+        # compose's stop_grace_period is the same, so a smaller N killed the runs in progress that update.sh promises to
+        # let finish. Keep the two numbers in step rather than trusting the comment beside them.
+        compose = (DEPLOY / "compose.yaml").read_text()
+        grace = int(re.search(r"stop_grace_period:\s*(\d+)s", compose).group(1))
+        shutdown = int(re.search(r"--timeout-graceful-shutdown\s+(\d+)", (ROOT / "Dockerfile").read_text()).group(1))
+        stop = re.search(r'compose stop -t (\d+) "\$ACTIVE"', (DEPLOY / "update.sh").read_text())
+        self.assertIsNotNone(stop, "update.sh no longer stops the old copy with an explicit timeout")
+        self.assertGreaterEqual(int(stop.group(1)), max(grace, shutdown),
+                                "the old copy is killed before its graceful shutdown can finish")
+
     def test_the_scripts_parse(self):
         for script in ("setup.sh", "update.sh", "pause.sh"):
             subprocess.run(["bash", "-n", str(DEPLOY / script)], check=True)

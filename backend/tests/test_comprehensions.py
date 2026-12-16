@@ -4,6 +4,9 @@ Python 3.12 runs comprehensions inline, with their loop variables as hidden fast
 frame.f_locals from a trace function in a module or class-body frame made Python write those variables back as None:
 a nested comprehension at the top level failed with a TypeError, and a dict comprehension computed a wrong result.
 Each program here asserts its own answer, so a recording that changes it ends in an error.
+
+The same holds for the access notes: `v[i] = x` and `v[i] += x` are rewritten to record which cell moved, and a rewrite
+that evaluated the container or the index a second time, or in another order, would change what the program computes.
 """
 from pathlib import Path
 import sys
@@ -38,6 +41,47 @@ class Comprehensions(unittest.TestCase):
         r = capture(CASES["in a class body"], max_events=2000)
         inside = [e for e in r["events"] if e["frames"][-1]["function"] == "K"]
         self.assertTrue(inside and all("locals" in e["truncated"] for e in inside))
+
+
+class SubscriptRewrites(unittest.TestCase):
+    """`v[i] = x` and `v[i] += x`, rewritten to note the cell. The note is a recording detail; the program's own result is
+    not, and Python evaluates the value before the container and the index, once each."""
+
+    def test_an_augmented_assignment_evaluates_its_container_once(self):
+        source = ("calls = []\n"
+                  "a = [0]\n"
+                  "i = 0\n"
+                  "def container():\n"
+                  "    calls.append(1)\n"
+                  "    return a\n"
+                  "container()[i] += 5\n"
+                  "assert calls == [1], calls\n"
+                  "assert a == [5], a\n")
+        r = capture(source, max_events=200)
+        self.assertEqual((r["status"], r.get("error")), ("ok", None))
+
+    def test_an_augmented_assignment_on_a_plain_subscript_is_still_noted(self):
+        r = capture("a = [0, 0]\na[1] += 3\nassert a == [0, 3]\n", max_events=200)
+        self.assertEqual((r["status"], r.get("error")), ("ok", None))
+        modes = [note["mode"] for event in r["events"] for note in event.get("accesses", [])]
+        self.assertIn("readwrite", modes)
+
+    def test_an_assignment_evaluates_value_then_container_then_index(self):
+        source = ("order = []\n"
+                  "a = [0]\n"
+                  "def value():\n"
+                  "    order.append('value')\n"
+                  "    return 7\n"
+                  "def container():\n"
+                  "    order.append('container')\n"
+                  "    return a\n"
+                  "def index():\n"
+                  "    order.append('index')\n"
+                  "    return 0\n"
+                  "container()[index()] = value()\n"
+                  "assert order == ['value', 'container', 'index'], order\n")
+        r = capture(source, max_events=200)
+        self.assertEqual((r["status"], r.get("error")), ("ok", None))
 
 
 if __name__ == "__main__":

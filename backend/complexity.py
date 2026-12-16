@@ -113,6 +113,18 @@ def cost_shape(cost: str, size: Shape) -> Shape:
     return mul(size, size)
 
 
+# Calls on a module's own names, charged from the table by the module they come from: `heapq.heappop(h)` and, when the
+# file says `from heapq import heappop`, a bare `heappop(h)`. A name that is neither imported nor dotted is refused.
+MODULE_CALLS = {
+    'heapq': {'heappush': costs.LOG, 'heappop': costs.LOG, 'heapify': costs.LINEAR,
+              'heappushpop': costs.LOG, 'heapreplace': costs.LOG},
+    'bisect': {'insort': costs.LINEAR, 'insort_left': costs.LINEAR, 'insort_right': costs.LINEAR,
+               'bisect': costs.LOG, 'bisect_left': costs.LOG, 'bisect_right': costs.LOG},
+    'math': {'sqrt': costs.CONSTANT, 'gcd': costs.CONSTANT, 'log': costs.CONSTANT, 'floor': costs.CONSTANT},
+    'collections': {'deque': costs.LINEAR, 'Counter': costs.LINEAR},
+}
+
+
 class Reader:
     def __init__(self, source: str):
         self.tree = ast.parse(source)
@@ -128,6 +140,7 @@ class Reader:
                         self.size_names.add(target.id)
         self.lines: dict[int, tuple[Shape, str]] = {}
         self.kinds: dict[str, str] = self._collect_kinds()
+        self.imports: dict[str, str] = self._collect_imports()
         self.refused: CannotTell | None = None
         self.params: dict[str, Shape] = {}      # a helper's parameter -> what the call site passed
         self.current: str | None = None          # the function being walked (its own calls are the recursion)
@@ -208,6 +221,17 @@ class Reader:
                     kinds[node.targets[0].id] = kind
         return kinds
 
+    def _collect_imports(self) -> dict[str, str]:
+        """The names the file brings in from another module (`from collections import deque` -> deque: collections),
+        so a bare `deque()` is charged the module table's row instead of being refused. `import x` is not one of them:
+        `x.y()` is read from the dotted name itself."""
+        names: dict[str, str] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                for alias in node.names:
+                    names[alias.asname or alias.name] = node.module
+        return names
+
     def _made_kind(self, node: ast.AST) -> str | None:
         if isinstance(node, (ast.List, ast.ListComp)):
             return 'list'
@@ -278,16 +302,14 @@ class Reader:
             if name in costs.PYTHON_BUILTINS:
                 cost, note = costs.PYTHON_BUILTINS[name]
                 return cost_shape(cost, size), f'{name}(), {note}'
+            module = self.imports.get(name)
+            if module in MODULE_CALLS and name in MODULE_CALLS[module]:
+                return cost_shape(MODULE_CALLS[module][name], size), f'{module}.{name}()'
             raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not in the table")
         if isinstance(func, ast.Attribute):
             module = func.value.id if isinstance(func.value, ast.Name) else None
-            if module in ('heapq', 'bisect', 'math', 'collections'):
-                table = {'heapq': {'heappush': costs.LOG, 'heappop': costs.LOG, 'heapify': costs.LINEAR,
-                                   'heappushpop': costs.LOG, 'heapreplace': costs.LOG},
-                         'bisect': {'insort': costs.LINEAR, 'insort_left': costs.LINEAR, 'insort_right': costs.LINEAR,
-                                    'bisect': costs.LOG, 'bisect_left': costs.LOG, 'bisect_right': costs.LOG},
-                         'math': {'sqrt': costs.CONSTANT, 'gcd': costs.CONSTANT, 'log': costs.CONSTANT, 'floor': costs.CONSTANT},
-                         'collections': {'deque': costs.LINEAR, 'Counter': costs.LINEAR}}[module]
+            if module in MODULE_CALLS:
+                table = MODULE_CALLS[module]
                 if func.attr in table:
                     return cost_shape(table[func.attr], size), f'{module}.{func.attr}()'
                 raise CannotTell(node.lineno, f"the cost of '{src(node)}' is not in the table")
@@ -301,6 +323,9 @@ class Reader:
                 return cost_shape(cost, self.operand_size(func.value)), f'{method}() on a tuple, {note}'
             if kind and method in costs.PYTHON_METHODS.get(kind, {}):
                 cost, note = costs.PYTHON_METHODS[kind][method]
+                by_argument = costs.argument_cost(kind, method, arg.value if isinstance(arg, ast.Constant) else None)
+                if by_argument is not None:
+                    cost, note = by_argument
                 return cost_shape(cost, self.operand_size(func.value)), f'{method}() on a {kind}, {note}'
             if method in costs.PYTHON_ANY:
                 cost, note = costs.PYTHON_ANY[method]
@@ -357,23 +382,23 @@ class Reader:
         raise CannotTell(node.lineno, f"'for ... in {src(it)}' iterates over something whose length is not the input size")
 
     def while_shape(self, node: ast.While) -> Shape:
-        step = self._step(node.body)
         test = node.test
         if isinstance(test, ast.Compare) and len(test.ops) == 1:
             left, op, right = test.left, test.ops[0], test.comparators[0]
             if isinstance(op, (ast.Lt, ast.LtE, ast.NotEq)) and isinstance(left, ast.Name) and not self.is_size(left.id):
                 target = self.shape(right)
                 if target is not None:
-                    return self._iterations(target, step, node)
+                    return self._iterations(target, self._step(node.body, left.id), node)
             if isinstance(op, (ast.Gt, ast.GtE, ast.NotEq)) and isinstance(right, ast.Name) and not self.is_size(right.id):
                 target = self.shape(left)
                 if target is not None:
-                    return self._iterations(target, step, node)
+                    return self._iterations(target, self._step(node.body, right.id), node)
             if isinstance(op, (ast.Gt, ast.GtE, ast.NotEq)) and is_const(right) and isinstance(left, ast.Name) and self.shape(left):
-                return self._iterations(self.shape(left), step, node)
+                return self._iterations(self.shape(left), self._step(node.body, left.id), node)
             # i * i <= n: i climbs to the square root
             if (isinstance(left, ast.BinOp) and isinstance(left.op, ast.Mult)
-                    and ast.dump(left.left) == ast.dump(left.right) and step == ('inc', 1)):
+                    and ast.dump(left.left) == ast.dump(left.right) and isinstance(left.left, ast.Name)
+                    and self._step(node.body, left.left.id) == ('inc', 1)):
                 target = self.shape(right)
                 if target is not None:
                     return Shape(power=target.power / 2, logs=target.logs)
@@ -390,10 +415,12 @@ class Reader:
             raise CannotTell(node.lineno, f"'while {src(node.test)}' counts down from something smaller than the input size")
         raise CannotTell(node.lineno, f"'while {src(node.test)}' changes its counter in a way that has no fixed count")
 
-    def _step(self, body: list[ast.stmt]):
-        """How the loop moves its counter: ('inc', 1), ('mul', 2), ('div', 2) or None."""
+    def _step(self, body: list[ast.stmt], name: str):
+        """How the loop moves its counter: ('inc', 1), ('mul', 2), ('div', 2) or None. Only an update to the variable
+        the test reads counts: a counter kept beside the loop's own counter (`count += 1` before `i *= 2`) says nothing
+        about how many times the loop runs."""
         for node in ast.walk(ast.Module(body=body, type_ignores=[])):
-            if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
                 if isinstance(node.op, (ast.Add, ast.Sub)) and is_const(node.value, 1):
                     return ('inc', 1)
                 if isinstance(node.op, ast.Mult) and is_const(node.value, 2):
@@ -402,6 +429,8 @@ class Reader:
                     return ('div', 2)
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 target, value = node.targets[0].id, node.value
+                if target != name:
+                    continue
                 if isinstance(value, ast.BinOp) and isinstance(value.left, ast.Name) and value.left.id == target:
                     if isinstance(value.op, (ast.Add, ast.Sub)) and is_const(value.right, 1):
                         return ('inc', 1)

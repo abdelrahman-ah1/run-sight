@@ -40,6 +40,13 @@ class Loops(unittest.TestCase):
         self.assertEqual(loop[0]["line"], 8)
         self.assertIn("loop that runs n times", loop[0]["why"])
 
+    def test_a_statement_after_a_loop_on_the_same_line_keeps_the_loop_s_count(self):
+        # One line holds a loop and a statement after it: the line still runs n times, so the loop's count is the line's.
+        got = analyze(program("  int n;\n  scanf(\"%d\", &n);\n  int total = 0;\n"
+                              "  for (int i = 0; i < n; i++) total += i; printf(\"%d\", total);"))
+        self.assertTrue(got["known"], got)
+        self.assertEqual({row["line"]: row["class"] for row in got["lines"]}[6], "n")
+
     def test_the_size_is_the_first_value_the_program_reads(self):
         got = analyze(program("  int n, k;\n  scanf(\"%d %d\", &n, &k);\n  int total = 0;\n"
                               "  for (int i = 0; i < n; i++) total += k;"))
