@@ -272,6 +272,10 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .zoom-bar { display:flex; gap:4px; align-items:center; flex-wrap:wrap; max-width:100%; }
 .zoom-bar button { padding:2px 8px; min-width:30px; min-height:28px; font-size:.8rem; }
 .zoom-bar output { min-width:44px; text-align:center; font-size:.8rem; color:var(--muted); }
+/* The fullscreen control is an icon, not a word: the same 30x28 touch target as the zoom buttons, no side padding,
+   so the row keeps its width and stays on one line at phone width. */
+.zoom-bar .zoom-icon { padding:0; min-width:30px; min-height:28px; display:inline-flex; align-items:center; justify-content:center; }
+.zoom-bar .zoom-icon .icon { display:block; }
 .structure-choice { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 6px; }
 .amb-switch { display:inline-flex; align-items:center; gap:2px; font-size:.8rem; color:var(--muted); }
 .amb-switch .amb-what { margin-right:4px; font-family:var(--mono); }
