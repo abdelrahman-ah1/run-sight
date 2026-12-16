@@ -35,14 +35,14 @@ assert folder, "CODEVIZ_SHARE_DIR is not set"
 days = float(os.environ.get("CODEVIZ_SHARE_DAYS") or 30)
 store = shares.ShareStore(folder, days=days)
 blob = gzip.compress(json.dumps({"schema_version": "codeviz.trace/1.0", "events": []}).encode())
-share_id, _ = store.save(blob)
+share_id, _, _ = store.save(blob)
 assert store.get(share_id) == blob, "share saved but not read back"
 path = os.path.join(folder, share_id + ".json.gz")
 old = time.time() - store.max_age - 60
 os.utime(path, (old, old))
 assert store.get(share_id) is None and not os.path.exists(path), "expired share was not removed on read"
-live_id, _ = store.save(blob)
-dead_id, _ = store.save(blob)
+live_id, _, _ = store.save(blob)
+dead_id, _, _ = store.save(blob)
 dead_path = os.path.join(folder, dead_id + ".json.gz")
 os.utime(dead_path, (old, old))
 swept = store.sweep()
