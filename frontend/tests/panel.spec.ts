@@ -38,7 +38,20 @@ test('the diagram box keeps its height when the details panel is hidden and show
 test('fullscreen fills the window with the drawing and the source floats over it', async ({ page }) => {
   await record(page);
   const normal = await boxOf(page, '.structure-scroll');
-  await page.getByTestId('toggle-fullscreen').click();
+  // The control is an icon, not a word: the accessible name says which way it will go, and it is the same size as
+  // the zoom buttons beside it.
+  const full = page.getByTestId('toggle-fullscreen');
+  await expect(full).toHaveAccessibleName('Fullscreen');
+  await expect(full).toHaveAttribute('title', /Fullscreen/);
+  expect((await full.innerText()).trim()).toBe('');
+  const zoomIn = await boxOf(page, '[aria-label="Zoom in"]');
+  const iconButton = await boxOf(page, '[data-testid="toggle-fullscreen"]');
+  expect(Math.round(iconButton.width)).toBe(Math.round(zoomIn.width));
+  expect(Math.round(iconButton.height)).toBe(Math.round(zoomIn.height));
+  const expandPath = await full.locator('path').getAttribute('d');
+  await full.click();
+  await expect(full).toHaveAccessibleName('Exit fullscreen');
+  expect(await full.locator('path').getAttribute('d')).not.toBe(expandPath);   // the icon itself changes
   const panel = await boxOf(page, '.structures');
   const viewport = page.viewportSize()!;
   expect(Math.round(panel.width)).toBe(viewport.width);
@@ -53,6 +66,19 @@ test('fullscreen fills the window with the drawing and the source floats over it
   await expect(page.getByTestId('fs-code')).toHaveCount(0);
   const back = await boxOf(page, '.structure-scroll');
   expect(Math.abs(back.height - normal.height)).toBeLessThanOrEqual(1);
+});
+
+test('at phone width the zoom row stays on one line and the icon still fills the screen', async ({ page }) => {
+  await record(page, 360, 780);
+  const row = await boxOf(page, '.zoom-bar');
+  const zoomIn = await boxOf(page, '[aria-label="Zoom in"]');
+  const fs = await boxOf(page, '[data-testid="toggle-fullscreen"]');
+  // Nothing wraps: the icon sits on the same line as the zoom buttons, inside the row's own height.
+  expect(Math.abs(fs.y - zoomIn.y)).toBeLessThanOrEqual(1);
+  expect(fs.y + fs.height).toBeLessThanOrEqual(row.y + row.height + 1);
+  await page.getByTestId('toggle-fullscreen').click();
+  await expect(page.getByTestId('toggle-fullscreen')).toHaveAccessibleName('Exit fullscreen');
+  await expect(page.getByTestId('fs-code')).toBeVisible();
 });
 
 test('the floating source stays where it is dropped, and is remembered for the session', async ({ page }) => {
