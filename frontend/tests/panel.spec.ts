@@ -1,0 +1,79 @@
+// The structures panel keeps a size of its own: the drawing has real height, nothing else on the page changes it, and
+// fullscreen gives it the whole window with the source floating over it, where the reader left it.
+import { test, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
+
+const SRC = 'grid = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]\nprint(grid[0][1])\n';
+
+async function record(page: Page, width = 1440, height = 900) {
+  await page.setViewportSize({ width, height });
+  await page.goto('/');
+  await expect(page.getByTestId('backend-state')).toContainText('Backend online');
+  await page.getByLabel('Python source code').fill(SRC);
+  await page.getByRole('button', { name: 'Run and record' }).click();
+  await expect(page.getByText(/Step 1 of \d+/)).toBeVisible({ timeout: 30000 });
+  await page.getByRole('button', { name: 'Last', exact: true }).click();
+  await expect(page.locator('.structure-scroll')).toBeVisible();
+}
+
+const boxOf = async (page: Page, sel: string) => (await page.locator(sel).first().boundingBox())!;
+
+test('the diagram box keeps its height when the details panel is hidden and shown again', async ({ page }) => {
+  await record(page);
+  const before = await boxOf(page, '.structure-scroll');
+  expect(before.height).toBeGreaterThan(400);          // real height, not a strip
+  await page.getByTestId('details-toggle').click();    // Hide details: the tab strip below collapses
+  await expect(page.getByTestId('details-toggle')).toHaveText('Show details');
+  await page.waitForTimeout(250);
+  const hidden = await boxOf(page, '.structure-scroll');
+  expect(Math.abs(hidden.height - before.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(hidden.width - before.width)).toBeLessThanOrEqual(1);
+  await page.getByTestId('details-toggle').click();    // Show details: it grows back
+  await expect(page.getByTestId('details-toggle')).toHaveText('Hide details');
+  await page.waitForTimeout(250);
+  const shown = await boxOf(page, '.structure-scroll');
+  expect(Math.abs(shown.height - before.height)).toBeLessThanOrEqual(1);
+});
+
+test('fullscreen fills the window with the drawing and the source floats over it', async ({ page }) => {
+  await record(page);
+  const normal = await boxOf(page, '.structure-scroll');
+  await page.getByTestId('toggle-fullscreen').click();
+  const panel = await boxOf(page, '.structures');
+  const viewport = page.viewportSize()!;
+  expect(Math.round(panel.width)).toBe(viewport.width);
+  expect(Math.round(panel.height)).toBe(viewport.height);
+  const drawing = await boxOf(page, '.structure-scroll');
+  expect(drawing.height).toBeGreaterThan(normal.height);   // the drawing really fills the window
+  const code = page.getByTestId('fs-code');
+  await expect(code).toBeVisible();
+  await expect(code).toContainText('Source');
+  // Escape leaves fullscreen and the panel returns to the size it had on the page.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('fs-code')).toHaveCount(0);
+  const back = await boxOf(page, '.structure-scroll');
+  expect(Math.abs(back.height - normal.height)).toBeLessThanOrEqual(1);
+});
+
+test('the floating source stays where it is dropped, and is remembered for the session', async ({ page }) => {
+  await record(page);
+  await page.getByTestId('toggle-fullscreen').click();
+  const handle = page.getByTestId('fs-code-handle');
+  await expect(handle).toBeVisible();
+  const start = (await boxOf(page, '.fs-code'));
+  const h = (await handle.boundingBox())!;
+  await page.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(h.x + h.width / 2 + 220, h.y + h.height / 2 + 140, { steps: 8 });
+  await page.mouse.up();
+  const moved = await boxOf(page, '.fs-code');
+  expect(Math.round(moved.x - start.x)).toBe(220);
+  expect(Math.round(moved.y - start.y)).toBe(140);
+  // Leaving fullscreen and coming back puts it where it was left, not at the default corner.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('fs-code')).toHaveCount(0);
+  await page.getByTestId('toggle-fullscreen').click();
+  const again = await boxOf(page, '.fs-code');
+  expect(Math.abs(again.x - moved.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(again.y - moved.y)).toBeLessThanOrEqual(1);
+});
