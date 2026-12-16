@@ -218,6 +218,19 @@ def check_shares(base, health):
     check(status == 200 and headers.get("content-encoding") == "gzip"
           and headers.get("cache-control") == "private, no-store" and headers.get("x-robots-tag") == "noindex"
           and "set-cookie" not in headers and gzip.decompress(stored) == trace, "share link reads back", f"HTTP {status}")
+    # The delete token: a wrong one changes nothing, the right one removes the link.
+    token = answer.get("delete_token", "")
+    check(bool(token), "share link has a delete token", "no delete_token in the answer")
+    if not token:
+        return
+    body = json.dumps({"token": token + "x"}).encode()
+    status, _, _ = request_bytes(base + f"/api/shares/{share_id}/delete", body, {"content-type": "application/json"})
+    check(status == 404 and request_bytes(base + f"/api/shares/{share_id}", None)[0] == 200,
+          "a wrong delete token changes nothing", f"HTTP {status}")
+    body = json.dumps({"token": token}).encode()
+    status, _, _ = request_bytes(base + f"/api/shares/{share_id}/delete", body, {"content-type": "application/json"})
+    check(status == 200 and request_bytes(base + f"/api/shares/{share_id}", None)[0] == 404,
+          "the delete token removes the link", f"HTTP {status}")
 
 
 def run(base, language, source):
