@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import type { Trace } from '../types';
 import { usePlayback } from '../usePlayback';
@@ -32,6 +32,20 @@ const TABS: { id: TabId; label: string }[] = [
   { id: 'watch', label: 'Watch' }, { id: 'predict', label: 'Predict' }, { id: 'ask', label: 'Ask' },
   { id: 'findings', label: 'Findings' }
 ];
+// Where the reader left the floating code window in fullscreen. Session storage: it survives a reload in this tab and
+// nothing about it is sent anywhere.
+const CODE_POS_KEY = 'codeviz.fullscreen.code.v1';
+// The default place is the bottom-left corner: the drawing fills from its top-left, so this covers the least of it, and
+// the reader's own last position always wins over it.
+function readCodePos(): { x: number; y: number } {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(CODE_POS_KEY) ?? 'null');
+    if (v && Number.isFinite(v.x) && Number.isFinite(v.y)) return { x: v.x, y: v.y };
+  } catch { /* a blocked or unreadable store: the default place */ }
+  return { x: 24, y: Math.max(64, (typeof window === 'undefined' ? 800 : window.innerHeight) - 280) };
+}
+function saveCodePos(p: { x: number; y: number }) { try { sessionStorage.setItem(CODE_POS_KEY, JSON.stringify(p)); } catch { /* nothing to remember */ } }
+
 interface Props {
   simple?: boolean; trace: Trace; breakpoints: ReadonlySet<number>; onToggleBreakpoint: (line: number) => void; watches: string[];
   onAddWatch: (text: string) => string | null; onRemoveWatch: (text: string) => void; title?: ReactNode; notes?: ReactNode
@@ -75,6 +89,11 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
   // The selected tab and whether the details panel is shown are separate: picking a tab only selects it, and the
   // Hide details button folds the panel away (clicking the open tab used to close it, which tabs never do).
   const [tab, setTab] = useState<TabId | null>(null), [detailsOpen, setDetailsOpen] = useState(true);
+  // Fullscreen drawing: the panel fills the window and the source floats over it, where the reader left it.
+  const [fullscreen, setFullscreen] = useState(false), [codePos, setCodePos] = useState(readCodePos);
+  const codeDrag = useRef<{ dx: number; dy: number } | null>(null), codePosRef = useRef(codePos);
+  useEffect(() => { if (!fullscreen) return; const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFullscreen(false); };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [fullscreen]);
   useEffect(() => { setTab(null); setDetailsOpen(true); }, [trace]);
   const pick = (id: TabId) => { setTab(id); setDetailsOpen(true); };
   // Predict's score and answer live here, not in Predict, so closing the details panel does not reset them.
@@ -178,9 +197,24 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
       </div>
       <div className={`col-right ${detailsOpen ? '' : 'closed'}`}>
         {event && <Structures nullWord={nullWord} source={trace.source} cpp={/g\+\+|gdb/.test(trace.runtime.implementation)} onHoverNames={setHoverNames} scene={scenes.get(p.index)} event={event}
-          graphChoice={graphChoice} onGraphChoice={onGraphChoice}
+          graphChoice={graphChoice} onGraphChoice={onGraphChoice} fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((f) => !f)}
           settled={settledAt(trace.events, p.index)}
           prev={trace.events[p.index - 1]} prevScene={scenes.get(p.index - 1)}/>}
+        {/* Fullscreen only: the source in a floating window, dragged by its head, remembered for the session. */}
+        {fullscreen && event && <div className="fs-code" data-testid="fs-code" style={{ left: codePos.x, top: codePos.y }}>
+          <div className="fs-code-head" data-testid="fs-code-handle" title="Drag to move the source"
+            onPointerDown={(e) => { if (e.button !== 0) return; codeDrag.current = { dx: e.clientX - codePosRef.current.x, dy: e.clientY - codePosRef.current.y };
+              (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
+            onPointerMove={(e) => { const d = codeDrag.current; if (!d) return;
+              const next = { x: Math.max(0, Math.min(window.innerWidth - 140, Math.round(e.clientX - d.dx))), y: Math.max(0, Math.min(window.innerHeight - 60, Math.round(e.clientY - d.dy))) };
+              codePosRef.current = next; setCodePos(next); }}
+            onPointerUp={() => { if (!codeDrag.current) return; codeDrag.current = null; saveCodePos(codePosRef.current); }}>
+            <span>Source · line {event.line}</span>
+            <button type="button" className="link-button" onClick={() => setFullscreen(false)}>Close (Esc)</button>
+          </div>
+          <div className="fs-code-body"><Source lines={lines} line={event.line} ranLine={summary?.ranLine} highlightNames={hoverNames} kind={event.event}
+            breakpoints={breakpoints} onToggleBreakpoint={onToggleBreakpoint}/></div>
+        </div>}
         <section className="panel tabs-panel" aria-label="Details">
           <div className="tabs-row"><div className="tabs" role="tablist" aria-label="Details panels" onKeyDown={tabKeys}>
             {TABS.map((t) => <button type="button" role="tab" key={t.id} id={`tab-${t.id}`} aria-selected={shown === t.id}
