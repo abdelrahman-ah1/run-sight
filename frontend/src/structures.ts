@@ -124,6 +124,7 @@ export interface Scene {
   nulls: string[];                  // variables currently null
   graph?: GraphSpec;
   adjGroups?: AdjGroup[];           // adjacency-list graphs drawn as circles (vertices are synthetic ids, not heap objects)
+  ambiguous?: AmbiguousSpec[];      // structures the reader may draw either as a grid or as a graph (see ambiguousSpec)
   cards: string[];                  // ids drawn as general object cards
   undrawn: { id: string; type: string }[]; // heap objects this view does not draw (see the Heap panel)
   width: number; height: number;
@@ -166,11 +167,12 @@ export interface LayoutState { laneOf: Map<string, number>; headOf: Map<number, 
   graphTypes?: Map<string, string[]>;
   adjOf?: Map<string, 0 | 1>;          // array ids that are adjacency lists at some point in this trace, with their index base, so they are drawn as graphs from the first event
   matOf?: Set<string>;                 // array ids that are matrices at some point in this trace, so a grid built row by row is a grid from its first row
+  graphAs?: ReadonlySet<string>;       // ambiguous ids the reader chose to draw as a graph; every other one keeps the grid
   valueRows?: number }                 // rows of value boxes the tallest step of this trace needs, so the band never changes height
 export const newLayoutState = (): LayoutState => ({ laneOf: new Map(), headOf: new Map(), rank: new Map(), tx: new Map(), gx: new Map() });
 export const cloneLayoutState = (st: LayoutState): LayoutState => ({
   laneOf: new Map(st.laneOf), headOf: new Map(st.headOf), rank: new Map(st.rank), tx: new Map(st.tx), gx: new Map(st.gx),
-  tOrigin: st.tOrigin, gOrigin: st.gOrigin, gaOrigin: st.gaOrigin, graphTypes: st.graphTypes, adjOf: st.adjOf, matOf: st.matOf, valueRows: st.valueRows
+  tOrigin: st.tOrigin, gOrigin: st.gOrigin, gaOrigin: st.gaOrigin, graphTypes: st.graphTypes, adjOf: st.adjOf, matOf: st.matOf, graphAs: st.graphAs, valueRows: st.valueRows
 });
 
 interface Structure { kind: 'list' | 'array'; ids: string[]; type: string; end?: SceneLane['end']; endTo?: string }
@@ -278,6 +280,56 @@ export function matrixOf(trace: Trace): Set<string> {
   const out = new Set<string>();
   for (const e of trace.events) for (const m of matrixSpec(e)) out.add(m.outer);
   return out;
+}
+
+// ---- Structures that could honestly be either a grid or a graph -----------------------------------------------------
+// A uniform rectangle of int cells whose values all fit one index base is both a 2D array and an adjacency list:
+// matrixSpec draws it as a grid, and adjacencySpec turns it away at its uniform-rectangle rule, so the grid wins by
+// default. Those shapes, and only those, get the Matrix | Graph switch. The recording says nothing about intent, so
+// the reader decides; nothing here changes the trace format or the recorder.
+export interface AmbiguousSpec {
+  outer: string; n: number; cols: number; rows: string[]; grid: number[][]; base: 0 | 1;
+  reading: 'matrix' | 'list';   // what the graph reading means for this shape (see graphReadingOf)
+}
+export function ambiguousSpec(event: TraceEvent): AmbiguousSpec[] {
+  const heap = event.heap, out: AmbiguousSpec[] = [], refs = new Map<string, number>();
+  const bump = (v: Value) => { if (v.kind === 'ref') refs.set(v.id, (refs.get(v.id) ?? 0) + 1); };
+  for (const n of Object.values(heap)) { Object.values(n.fields ?? {}).forEach(bump); (n.items ?? []).forEach(bump); (n.entries ?? []).forEach(([k, v]) => { bump(k); bump(v); }); }
+  for (const f of event.frames) for (const v of Object.values(f.locals)) bump(v);
+  for (const id of Object.keys(heap)) {
+    const n = heap[id];
+    if (!isArray(n) || !n.items || arrayOmitted(n) > 0) continue;
+    if (STACK_TYPES.includes(n.type) || QUEUE_TYPES.includes(n.type)) continue;   // matrixSpec's plainArray: a queue or a stack is never a grid
+    const cnt = n.items.length;
+    if (cnt < 2 || cnt > ADJ_LIMITS.vertices || cnt > MATRIX_LIMITS.rows) continue;
+    if (!n.items.every((r) => r.kind === 'ref' && r.id !== id)) continue;
+    const rows = n.items.map((r) => (r as { kind: 'ref'; id: string }).id);
+    if (new Set(rows).size !== rows.length || rows.some((r) => (refs.get(r) ?? 0) !== 1)) continue;
+    const inner = rows.map((r) => heap[r]);
+    if (inner.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
+    const lens = inner.map((a) => a.items!.length);
+    // Uniform and 2 or more wide: exactly the shapes adjacencySpec refuses at line 216 of the old rule.
+    if (lens[0] < 2 || lens[0] > MATRIX_LIMITS.cols || lens.some((l) => l !== lens[0])) continue;
+    if (inner.some((a) => !a.items!.every(isIntScalar))) continue;
+    const grid = inner.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const vals = grid.flat();
+    if (vals.length > ADJ_LIMITS.edges) continue;
+    let base: 0 | 1;
+    if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
+    else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
+    else continue;   // the values name no vertex: a grid, and only a grid
+    const square = lens[0] === cnt, binary = vals.every((v) => v === 0 || v === 1);
+    out.push({ outer: id, n: cnt, cols: lens[0], rows, grid, base, reading: square && binary ? 'matrix' : 'list' });
+  }
+  return out;
+}
+// The graph reading of an ambiguous structure, shaped as the adjacency drawing already knows how to draw it. A square
+// 0/1 grid is read as an adjacency matrix (cell [i][j] = 1 is the edge i -> j); anything else as a list of neighbours.
+export function graphReadingOf(a: AmbiguousSpec): AdjSpec {
+  const rows = a.reading === 'matrix'
+    ? a.grid.map((row) => row.map((v, j) => (v === 1 ? j : -1)).filter((j) => j >= 0))
+    : a.grid;
+  return { outer: a.outer, base: a.base, n: a.n, lists: a.rows, rows };
 }
 
 // ---- M6 graph mode -------------------------------------------------------------------------------------------------
@@ -418,7 +470,12 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   for (const id of ids) if (!state.rank.has(id)) state.rank.set(id, state.rank.size);
   const rank = (id: string) => state.rank.get(id) ?? 0;
   const gs = graphSpec(event, state.graphTypes), vertexSet = new Set(gs.vertices);
-  const adjSpecs = adjacencySpec(event, state.adjOf), adjHidden = new Set(adjSpecs.flatMap((a) => [a.outer, ...a.lists]));
+  // A uniform rectangle that also fits one index base could honestly be drawn either way: the reader's choice
+  // (state.graphAs) gives it the graph reading, and everything else is decided by the rules below, unchanged.
+  const ambiguous = ambiguousSpec(event);
+  const forced = ambiguous.filter((a) => state.graphAs?.has(a.outer)), forcedIds = new Set(forced.map((a) => a.outer));
+  const adjSpecs = [...forced.map(graphReadingOf), ...adjacencySpec(event, state.adjOf).filter((s) => !forcedIds.has(s.outer))];
+  const adjHidden = new Set(adjSpecs.flatMap((a) => [a.outer, ...a.lists]));
   const adjNameOf = new Map(adjSpecs.map((a) => [a.outer, [] as string[]]));
   const matSpecs = matrixSpec(event, adjHidden, state.matOf), matOf = new Map(matSpecs.map((m) => [m.outer, m])), matHidden = new Set(matSpecs.flatMap((m) => m.rows));
   for (const f of event.frames) for (const [name, v] of Object.entries(f.locals))
@@ -690,7 +747,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     vertices: a.lists.map((_, i) => `${a.outer}#${i + a.base}`) }));
   // Tall enough for the arrows as well as the boxes: a curve that runs under a row used to be drawn outside the SVG and clipped.
   return { lanes, boxes, links: graphLinks.length ? [...links, ...graphLinks] : links, tags, values, nulls, cards: [...cardIds, ...gs.vertices], graph: gs,
-    adjGroups, undrawn, width, height: Math.max(totalH + 40, routed.maxY + 24) };   // room for same-row arrows that drop under the row
+    adjGroups, ambiguous, undrawn, width, height: Math.max(totalH + 40, routed.maxY + 24) };   // room for same-row arrows that drop under the row
 }
 
 // All scenes for a trace, built once in order so lane choices carry forward. Stepping backward just indexes this array.
@@ -703,9 +760,9 @@ export function graphTypesOf(trace: Trace): Map<string, string[]> {
   }
   return out;
 }
-export function buildScenes(trace: Trace): Scene[] {
+export function buildScenes(trace: Trace, graphAs?: ReadonlySet<string>): Scene[] {
   const state = newLayoutState(); state.graphTypes = graphTypesOf(trace); state.adjOf = adjacencyOf(trace); state.matOf = matrixOf(trace);
-  state.valueRows = valueRowsOf(trace);
+  state.graphAs = graphAs; state.valueRows = valueRowsOf(trace);
   return trace.events.map((e) => buildScene(e, state));
 }
 
@@ -713,8 +770,9 @@ export function buildScenes(trace: Trace): Scene[] {
 // before i that are missing, in order, with the same function: the result is identical to buildScenes.
 // Layout only: it never reads or changes validated trace data.
 export interface SceneCache { get(i: number): Scene; step(max: number, ms?: number): boolean; built(): number }
-export function sceneCache(trace: Trace): SceneCache {
+export function sceneCache(trace: Trace, graphAs?: ReadonlySet<string>): SceneCache {
   const state = newLayoutState(), scenes: Scene[] = [], snaps: LayoutState[] = [], shown = new Map<number, Scene>();
+  state.graphAs = graphAs;   // fixed for the life of the cache: a change makes a new cache (see Replay)
   const clone = cloneLayoutState;
   // Scenes are laid out in order so lane choices carry forward, but arrow routing (the costly part) is done only for a scene that is asked for, from the lane state just before it.
   const upTo = (i: number) => {
@@ -1183,4 +1241,4 @@ function densify(pts: Pt[]): Pt[] {
   }
   if (pts.length) out.push(pts[pts.length - 1]);
   return out;
-}
+                                              }
