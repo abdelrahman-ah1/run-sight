@@ -1,4 +1,4 @@
-# Running Code Visualizer on a server
+# Running RunSight on a server
 
 This folder runs the public site on one Ubuntu 24.04 server behind Cloudflare: deploys with no downtime, one-command rollback, an overload switch, and checks before every switch. It takes about an hour the first time.
 
