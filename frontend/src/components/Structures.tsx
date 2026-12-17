@@ -233,7 +233,9 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
   return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
     data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
-    <div className="structures-head"><h2>Structures <small>{structScene
+    <div className="structures-head"><h2>Structures <small>{adjGroups.length
+      ? `the adjacency list drawn as a graph: ${adjGroups.reduce((n, g) => n + g.vertices.length, 0)} vertices, ${scene.links.filter((l) => l.from.includes('#') && l.to.includes('#')).length} edges`
+      : structScene
       ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
       : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
       : `every captured object, and each variable's plain value in its own box`}</small></h2>
