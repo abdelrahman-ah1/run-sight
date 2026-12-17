@@ -279,6 +279,14 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
    so the row keeps its width and stays on one line at phone width. */
 .zoom-bar .zoom-icon { padding:0; min-width:30px; min-height:28px; display:inline-flex; align-items:center; justify-content:center; }
 .zoom-bar .zoom-icon .icon { display:block; }
+/* Short viewports: the panel header becomes one line, the heading sharing the row with the zoom and view controls, and
+   the explanatory line drops, so the tab strip under the drawing stays on screen. Below 800px of height only, and only
+   where there is width for one line: fullscreen keeps its own header, and the drawing keeps its height. */
+@media (max-height:800px) and (min-width:900px) {
+  .structures:not(.is-fullscreen) .structures-head { flex-wrap:nowrap; }
+  .structures:not(.is-fullscreen) .structures-head h2 small { display:none; }
+  .structures:not(.is-fullscreen) .structures-head .zoom-bar { margin-left:auto; }
+}
 /* Fullscreen covers the page's step bar, so the same playback controls sit in this header: steps and counter left of the
    zoom row, which stays right. The bar underneath is hidden while fullscreen is up, so there is one set, not two. */
 .fs-steps { display:flex; align-items:center; gap:4px; }
