@@ -370,9 +370,12 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (edgesN < cnt - 1) continue;                                        // fewer edges than a spanning tree: not a graph
     const rows: number[][] = Array.from({ length: cnt }, () => []);
     const ws: number[][] = Array.from({ length: cnt }, () => []);
+    // A self-loop (an edge from a vertex to itself, or a Kruskal row that reads as one) is dropped, not fatal: refusing
+    // the whole list drew nothing at all for a program that is otherwise a graph.
     const addEdge = (u: number, v: number, w?: number) => {
       const a = u - lo, b = v - lo;
-      if (a < 0 || b < 0 || a >= cnt || b >= cnt || a === b) return false;
+      if (a === b) return true;
+      if (a < 0 || b < 0 || a >= cnt || b >= cnt) return false;
       rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
       if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
       return true;
