@@ -383,6 +383,9 @@ def content_security_policy():
         f"'sha256-aReOhw8Ewim/vJLvMFE1kCCCR5T0cmnTd8EjZVUbwhw=' "
         # backend/pages/404.html: the one line that reads the reader's theme choice before the page paints.
         f"'sha256-eXXaqKkQUGViZACGsIR7rMWOWdDE1H5+gt/ka11BsB8=' "
+        # backend/app.py HOME_INTRO: the same line for the home page's intro and footer, which the app block above it
+        # would otherwise leave on the system's colours while the app follows the stored one.
+        f"'sha256-KSUhst0jW7zkTV4tBVVP1Q3WJCWcMugQjxcfUPJsks4=' "
         # backend/pages/cookies.html: the button that clears this site's analytics cookies and the stored settings.
         f"'sha256-fs9qtk/inaiW/NbF004De+1rVJRTKbnVzT+V8SJLQPo=' https://*.clarity.ms https://www.googletagmanager.com "
         f"https://static.cloudflareinsights.com {turnstile}".strip(),
@@ -1208,7 +1211,12 @@ if PUBLIC:
 
 # What a visitor without JavaScript, and a crawler that does not run it, should still read on the first screen: the
 # page's own heading and text, and the way from it to the pages under /learn.
-HOME_INTRO = """<section id="intro" class="rs-intro">
+HOME_INTRO = """<script>/* The intro and the footer follow the theme the reader chose in the app (codeviz.theme.v1), with the operating
+system as the fallback. The app block above draws itself from that stored theme, so without this the page around it keeps
+the system's colours and a reader with a dark system and a light choice sees a hard seam at the edge of the app. The same
+pattern 404.html uses. */
+try{var t=localStorage.getItem('codeviz.theme.v1');if(t==='dark'||t==='light'){document.documentElement.setAttribute('data-theme',t);var c=t==='dark'?'#0d0f12':'#f6f7f9';document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.setAttribute('content',c)})}}catch(e){}</script>
+<section id="intro" class="rs-intro">
 <div class="rs-intro-inner">
 <p class="rs-eyebrow">What this is</p>
 <h1>RunSight: a Python and C++ code visualizer</h1>
@@ -1223,7 +1231,10 @@ __HOME_FOOTER__
 <style>
 .rs-intro { --bg:#f6f7f9; --panel:#fff; --raised:#f0f2f5; --ink:#15181d; --muted:#555e6b; --line:#d5dae1; --accent:#2f5fd0; --signal-ink:#8a5a00;
   background:var(--bg); color:var(--ink); font-family:'Inter Variable', Inter, system-ui, sans-serif; font-size:14px; line-height:1.55; }
-@media (prefers-color-scheme: dark) { .rs-intro { --bg:#0d0f12; --panel:#14171c; --raised:#1b2027; --ink:#e8eaed; --muted:#9aa3ae; --line:#2e3540; --accent:#7aa8ff; --signal-ink:#f5b544; } }
+/* The stored theme wins over the system's, so the intro matches the app: the media query only decides when the reader
+   has not chosen one. */
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .rs-intro { --bg:#0d0f12; --panel:#14171c; --raised:#1b2027; --ink:#e8eaed; --muted:#9aa3ae; --line:#2e3540; --accent:#7aa8ff; --signal-ink:#f5b544; } }
+:root[data-theme="dark"] .rs-intro { --bg:#0d0f12; --panel:#14171c; --raised:#1b2027; --ink:#e8eaed; --muted:#9aa3ae; --line:#2e3540; --accent:#7aa8ff; --signal-ink:#f5b544; }
 .rs-intro { padding:36px 28px 44px; }
 .rs-intro-inner { max-width:1500px; margin:auto; padding:32px 28px 34px; border:1px solid var(--line); border-radius:16px; background:var(--panel); }
 .rs-intro-inner > * { max-width:44rem; }
