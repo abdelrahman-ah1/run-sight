@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parseTrace } from '../src/parseTrace';
-import { adjacencyOf, adjacencySpec, buildScene, buildScenes, newLayoutState, ADJ_LIMITS } from '../src/structures';
+import { adjNames, adjacencyOf, adjacencySpec, buildScene, buildScenes, newLayoutState, ADJ_LIMITS } from '../src/structures';
 import type { Trace, TraceEvent } from '../src/types';
 
 const load = (n: string): Trace => parseTrace(readFileSync(new URL(`./fixtures/m6/${n}.m6.json`, import.meta.url), 'utf8'));
@@ -309,5 +309,99 @@ describe('a plain edge list is a graph too', () => {
   });
   it('refuses a list of points whose indexes leave a gap', () => {
     expect(adjacencySpec(edgeList([[1, 2], [3, 4]]))).toHaveLength(0);
+  });
+});
+
+// A dict keyed by labels: {"A": [("B", 4), ("C", 2)], "B": [], ...}. The keys name the vertices, so the circles read A, B,
+// C instead of an index, and a target that is not a key has no row to read its edges from.
+type Cell = string | [string, number];
+const strDictEvent = (rows: Record<string, Cell[]>, opts: { mixedKey?: boolean; duplicateKey?: boolean } = {}) => {
+  const heap: TraceEvent['heap'] = {};
+  const entries = Object.entries(rows).map(([k, r], i) => {
+    const id = `s${i}`;
+    const items = r.map((cell, j) => {
+      if (typeof cell === 'string') return scalar(cell);
+      const pid = `q${i}_${j}`;
+      heap[pid] = { type: 'tuple', items: [scalar(cell[0]), scalar(cell[1])] as TraceEvent['heap'][string]['items'], length: 2 };
+      return { kind: 'ref' as const, id: pid };
+    });
+    heap[id] = { type: 'list', items: items as TraceEvent['heap'][string]['items'], length: items.length };
+    return [scalar(k), { kind: 'ref' as const, id }] as [ReturnType<typeof scalar>, { kind: 'ref'; id: string }];
+  });
+  if (opts.mixedKey) entries[1][0] = scalar(1);                       // one int key among the labels
+  if (opts.duplicateKey) entries[1][0] = scalar(Object.keys(rows)[0]);
+  heap['graph'] = { type: 'dict', entries: entries as TraceEvent['heap'][string]['entries'], length: entries.length };
+  return eventWith(heap, { graph: { kind: 'ref', id: 'graph' } });
+};
+
+describe('a dict keyed by labels names its own vertices', () => {
+  it('draws his Dijkstra graph as six circles labelled A to F with the weights on the arrows', () => {
+    const e = strDictEvent({
+      A: [['B', 4], ['C', 2]], B: [['C', 5], ['D', 10]], C: [['E', 3]], D: [['F', 11]], E: [['D', 4]], F: [],
+    });
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.base).toBe(0);
+    expect(s.n).toBe(6);
+    expect(s.labels).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+    expect(s.rows).toEqual([[1, 2], [2, 3], [4], [5], [3], []]);
+    expect(s.weights).toEqual([[4, 2], [5, 10], [3], [11], [4], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (const id of [s.outer, ...s.lists]) expect(scene.boxes[id], `${id} must not be drawn`).toBeUndefined();
+    for (let i = 0; i < 6; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const g = scene.adjGroups![0];
+    expect(g.labels).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+    const edges = scene.links.filter((l) => l.from.startsWith(`${s.outer}#`) && l.to.startsWith(`${s.outer}#`));
+    expect(edges).toHaveLength(7);                                     // 4+2+5+10+3+11+4: every pair once, nothing invented
+    expect(edges.map((l) => Number(l.label)).sort((a, b) => a - b)).toEqual([2, 3, 4, 4, 5, 10, 11]);
+  });
+  it('draws a row of plain labels, and an empty row adds no edge', () => {
+    const s = adjacencySpec(strDictEvent({ A: ['B', 'C'], B: ['C'], C: [] }))[0];
+    expect(s.labels).toEqual(['A', 'B', 'C']);
+    expect(s.rows).toEqual([[1, 2], [2], []]);
+    expect(s.weights).toBeUndefined();
+    const e = strDictEvent({ A: [['B', 1]], B: [] });
+    const one = adjacencySpec(e)[0];
+    expect(one.rows).toEqual([[1], []]);
+    const scene = buildScene(e, newLayoutState());
+    expect(scene.links.filter((l) => l.from.startsWith(`${one.outer}#`) && l.to.startsWith(`${one.outer}#`))).toHaveLength(1);
+  });
+  it('refuses a target that is not a key rather than drawing a vertex with no row', () => {
+    expect(adjacencySpec(strDictEvent({ A: [['B', 1]], B: [['Z', 2]] }))).toHaveLength(0);
+    expect(adjacencySpec(strDictEvent({ A: ['B'], B: [] }))).toHaveLength(1);
+  });
+  it('refuses a mixed int and string key set, a repeated label, and a uniform rectangle', () => {
+    expect(adjacencySpec(strDictEvent({ A: [['B', 1]], B: [] }, { mixedKey: true }))).toHaveLength(0);
+    expect(adjacencySpec(strDictEvent({ A: [['B', 1]], B: [] }, { duplicateKey: true }))).toHaveLength(0);
+    // every row two wide: a table of pairs, not a graph
+    expect(adjacencySpec(strDictEvent({ A: ['B', 'C'], B: ['C', 'A'], C: ['A', 'B'] }))).toHaveLength(0);
+  });
+  it('prints the variable name once, not once per frame that holds it', () => {
+    expect(adjNames(['graph', 'dijkstra:graph'])).toEqual(['graph']);
+    expect(adjNames(['dijkstra:graph'])).toEqual(['dijkstra:graph']);           // only the qualified name: keep it
+    expect(adjNames(['adj', 'bfs:adj', 'solve:adj'])).toEqual(['adj']);
+    expect(adjNames(['a', 'b'])).toEqual(['a', 'b']);
+    const e = strDictEvent({ A: [['B', 1]], B: [] });
+    e.frames = [
+      { depth: 0, function: '<module>', line: 34, locals: { graph: { kind: 'ref', id: 'graph' } } },
+      { depth: 1, function: 'dijkstra', line: 5, locals: { graph: { kind: 'ref', id: 'graph' }, dist: { kind: 'scalar', type: 'int', value: 0 } } },
+    ] as TraceEvent['frames'];
+    const g = buildScene(e, newLayoutState()).adjGroups![0];
+    expect(g.label).toBe('graph (dict)');                              // was "graph, dijkstra:graph (dict)"
+    expect(g.label.match(/graph/g)).toHaveLength(1);
+  });
+  it('draws his exact recording: the shared run at runsight.tech/s/XNXJKYK9T1wAuBeA0Yoexg', () => {
+    const t = parseTrace(readFileSync(new URL('./fixtures/m6/strkeys.json', import.meta.url), 'utf8'));
+    const scenes = buildScenes(t);
+    expect(t.events).toHaveLength(102);
+    const drawn = scenes.map((s, i) => ({ s, i })).filter(({ s }) => (s.adjGroups ?? []).length > 0);
+    expect(drawn.length, 'the graph must be drawn at the steps where the dict exists').toBeGreaterThan(80);
+    const g = drawn[0].s.adjGroups![0];
+    expect(g.labels).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+    const last = drawn[drawn.length - 1].s;
+    const edges = last.links.filter((l) => l.from.includes('#') && l.to.includes('#'));
+    expect(edges).toHaveLength(7);
+    expect(edges.map((l) => Number(l.label)).sort((a, b) => a - b)).toEqual([2, 3, 4, 4, 5, 10, 11]);
   });
 });
