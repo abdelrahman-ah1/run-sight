@@ -90,7 +90,8 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const withVars = showVars && event.frames.length > 0, offX = withVars ? FRAMES_W : 0, offY = withVars ? HEAP_TOP : 0;
   const totalW = scene.width + offX, totalH = Math.max(scene.height + offY, withVars ? frameLayout.height + 10 : 0);
   const userZoom = useRef(false);   // once the reader sets a zoom, the panel stops fitting scenes for them
-  const setZ = (z: number) => { userZoom.current = true; setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100))); };
+  const applyZ = (z: number) => setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100)));
+  const setZ = (z: number) => { userZoom.current = true; applyZ(z); };
   const pan = (dx: number, dy: number) => box.current?.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
   // With a graph on the canvas the graph is what Fit all fits: fitting the whole scene to a tall memory view shrank the
   // graph to about 20% and made it unreadable, which defeats switching the structure view on in the first place.
@@ -105,8 +106,9 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const fit = () => {
     const el = box.current; if (!el) return;
     if (graphBox) {
-      const z = Math.min(1.5, (el.clientWidth - 16) / (graphBox.w + 16), (el.clientHeight - 16) / (graphBox.h + 16));
-      setZ(z);
+      // 56, not 16: the group caption sits 40px above the top row, and without room for it the last row was cut off.
+      const z = Math.min(1.5, (el.clientWidth - 16) / (graphBox.w + 16), (el.clientHeight - 56) / (graphBox.h + 16));
+      applyZ(z);
       // Scroll after the zoom has been applied and laid out: scrolling in the same tick used the old scale and landed on
       // the memory view instead of the graph.
       const go = () => el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * z - 8), top: Math.max(0, (graphBox.y0 + offY - 40) * z - 8) });   // 40: room for the group caption above the vertices
@@ -119,9 +121,23 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const fittedFor = useRef<string | null>(null);
   useEffect(() => {
     const key = graphBox ? (scene.adjGroups ?? []).map((g) => g.outer).join(',') : null;
-    if (key && key !== fittedFor.current) { fittedFor.current = key; fit(); }
+    const el = box.current;
+    // A graph can grow while the reader steps through a run (Kruskal's forest gains a tree, a matrix gains a row). If it
+    // no longer fits the zoom it was fitted at, fit it again instead of cropping it. A zoom the reader chose is left alone.
+    const overflow = !!graphBox && !!el && !userZoom.current
+      && (graphBox.w * zoom > el.clientWidth - 16 || graphBox.h * zoom > el.clientHeight - 56);
+    if (key && (key !== fittedFor.current || overflow)) { fittedFor.current = key; fit(); }
     if (!key) fittedFor.current = null;
   });
+  // The panel changes height when the structure view opens and when the window resizes, and the first fit can land
+  // before that size is settled. Re-fit whenever the box itself changes size, unless the reader set a zoom.
+  useEffect(() => {
+    const el = box.current; if (!el || !graphBox) return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => { if (userZoom.current) return; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => fit()); });
+    ro.observe(el);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  }, [graphBox]);
   const { changed } = useMemo(() => changedBetween(prev, event), [prev, event]);
   const linkField = useMemo(() => linkFieldsByType(event.heap), [event]);
   const summaries = scene.lanes.map((lane) => laneSummary(lane, event, scene, nullWord));
