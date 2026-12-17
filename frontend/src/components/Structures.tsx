@@ -92,7 +92,33 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const userZoom = useRef(false);   // once the reader sets a zoom, the panel stops fitting scenes for them
   const setZ = (z: number) => { userZoom.current = true; setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100))); };
   const pan = (dx: number, dy: number) => box.current?.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
-  const fit = () => { const el = box.current; if (el) setZ(Math.min(1.5, (el.clientWidth - 12) / totalW, (el.clientHeight - 12) / totalH)); el?.scrollTo({ left: 0, top: 0 }); };
+  // With a graph on the canvas the graph is what Fit all fits: fitting the whole scene to a tall memory view shrank the
+  // graph to about 20% and made it unreadable, which defeats switching the structure view on in the first place.
+  const graphBox = useMemo(() => {
+    const groups = scene.adjGroups ?? [];
+    if (!groups.length) return null;
+    const pts = groups.flatMap((g) => g.vertices.map((v) => scene.boxes[v])).filter(Boolean) as { x: number; y: number; w: number; h: number }[];
+    if (!pts.length) return null;
+    const x0 = Math.min(...pts.map((b) => b.x)), y0 = Math.min(...pts.map((b) => b.y));
+    return { x0, y0, w: Math.max(...pts.map((b) => b.x + b.w)) - x0, h: Math.max(...pts.map((b) => b.y + b.h)) - y0 };
+  }, [scene]);
+  const fit = () => {
+    const el = box.current; if (!el) return;
+    if (graphBox) {
+      const z = Math.min(1.5, (el.clientWidth - 16) / (graphBox.w + 16), (el.clientHeight - 16) / (graphBox.h + 16));
+      setZ(z);
+      el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * Math.max(z, 1) - 8), top: Math.max(0, (graphBox.y0 + offY - 8) * Math.max(z, 1) - 8) });
+      return;
+    }
+    setZ(Math.min(1.5, (el.clientWidth - 12) / totalW, (el.clientHeight - 12) / totalH)); el?.scrollTo({ left: 0, top: 0 });
+  };
+  // Coming into the structure view with a graph: fit to it straight away, so the first thing on screen is the graph.
+  const fittedFor = useRef<string | null>(null);
+  useEffect(() => {
+    const key = graphBox ? (scene.adjGroups ?? []).map((g) => g.outer).join(',') : null;
+    if (key && key !== fittedFor.current) { fittedFor.current = key; fit(); }
+    if (!key) fittedFor.current = null;
+  });
   const { changed } = useMemo(() => changedBetween(prev, event), [prev, event]);
   const linkField = useMemo(() => linkFieldsByType(event.heap), [event]);
   const summaries = scene.lanes.map((lane) => laneSummary(lane, event, scene, nullWord));
