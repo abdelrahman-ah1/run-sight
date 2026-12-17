@@ -68,6 +68,43 @@ test('fullscreen fills the window with the drawing and the source floats over it
   expect(Math.abs(back.height - normal.height)).toBeLessThanOrEqual(1);
 });
 
+test('the floating source closes with its own Close button, not only with Escape', async ({ page }) => {
+  await record(page);
+  await page.getByTestId('toggle-fullscreen').click();
+  const code = page.getByTestId('fs-code');
+  await expect(code).toBeVisible();
+  // Its own button, pressed on the head that drags the window: the head must not take the press, or the click lands on
+  // the head and the window never closes.
+  await code.getByRole('button', { name: 'Close (Esc)' }).click();
+  await expect(page.getByTestId('fs-code')).toHaveCount(0);
+  await expect(page.getByTestId('toggle-fullscreen')).toHaveAccessibleName('Fullscreen');
+  await expect(page.locator('.structures')).not.toHaveClass(/is-fullscreen/);
+});
+
+test('fullscreen carries Previous, Next, Replay and the step counter, and the page bar is not shown twice', async ({ page }) => {
+  await record(page);                                   // ends at the last step
+  await page.getByTestId('toggle-fullscreen').click();
+  const counter = page.getByTestId('fs-step-count');
+  await expect(counter).toHaveText(/^Step \d+ of \d+$/);
+  const last = (await counter.textContent())!;
+  // The page's own step bar is hidden under fullscreen, so one set of controls is on screen.
+  await expect(page.locator('.controls')).toBeHidden();
+  // At the end the play button offers Replay, as the page bar does.
+  await expect(page.getByTestId('fs-play')).toContainText('Replay');
+  await page.getByRole('button', { name: 'Previous step' }).click();
+  await expect(counter).not.toHaveText(last);
+  await page.getByRole('button', { name: 'Next step' }).click();
+  await expect(counter).toHaveText(last);
+  // Same state as the page bar: stepping in fullscreen moves the page's own step too.
+  await page.getByRole('button', { name: 'Previous step' }).click();
+  const here = (await counter.textContent())!;
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(here, { exact: true })).toBeVisible();
+  await page.getByTestId('toggle-fullscreen').click();
+  await page.getByTestId('fs-play').click();            // Replay from the end
+  await expect(counter).not.toHaveText(last);
+});
+
 test('at phone width the zoom row stays on one line and the icon still fills the screen', async ({ page }) => {
   await record(page, 360, 780);
   const row = await boxOf(page, '.zoom-bar');

@@ -197,13 +197,17 @@ export function Replay({ simple = false, trace, breakpoints, onToggleBreakpoint,
       </div>
       <div className={`col-right ${detailsOpen ? '' : 'closed'}`}>
         {event && <Structures nullWord={nullWord} source={trace.source} cpp={/g\+\+|gdb/.test(trace.runtime.implementation)} onHoverNames={setHoverNames} scene={scenes.get(p.index)} event={event}
+          playback={p} count={trace.events.length}
           graphChoice={graphChoice} onGraphChoice={onGraphChoice} fullscreen={fullscreen} onToggleFullscreen={() => setFullscreen((f) => !f)}
           settled={settledAt(trace.events, p.index)}
           prev={trace.events[p.index - 1]} prevScene={scenes.get(p.index - 1)}/>}
         {/* Fullscreen only: the source in a floating window, dragged by its head, remembered for the session. */}
         {fullscreen && event && <div className="fs-code" data-testid="fs-code" style={{ left: codePos.x, top: codePos.y }}>
           <div className="fs-code-head" data-testid="fs-code-handle" title="Drag to move the source"
-            onPointerDown={(e) => { if (e.button !== 0) return; codeDrag.current = { dx: e.clientX - codePosRef.current.x, dy: e.clientY - codePosRef.current.y };
+            onPointerDown={(e) => { if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+              // No capture when the press started on the Close button: capture retargets the following pointerup to this
+              // head, so the click lands here instead of on the button and the window never closes.
+              codeDrag.current = { dx: e.clientX - codePosRef.current.x, dy: e.clientY - codePosRef.current.y };
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); }}
             onPointerMove={(e) => { const d = codeDrag.current; if (!d) return;
               const next = { x: Math.max(0, Math.min(window.innerWidth - 140, Math.round(e.clientX - d.dx))), y: Math.max(0, Math.min(window.innerHeight - 60, Math.round(e.clientY - d.dy))) };

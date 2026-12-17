@@ -8,7 +8,12 @@ test('scalars: predicting x, a right answer and a wrong one, with a running scor
   await page.getByTestId('predict-toggle').click();
   await page.getByLabel('Step timeline').fill('2');                         // x = 3 is about to run
   await expect(page.getByTestId('predict-question')).toHaveText('After line 2 runs, what will x be?');
-  await page.getByRole('group', { name: 'Answers' }).getByRole('button', { name: '3', exact: true }).click();
+  // The answers sit below the diagram, which has a height of its own, so at 720px tall the row can start off-screen. Bring
+  // it in and let the layout settle before clicking: in CI the click waited on a button that was still moving.
+  const answer = page.getByRole('group', { name: 'Answers' }).getByRole('button', { name: '3', exact: true });
+  await answer.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(250);
+  await answer.click({ timeout: 15000 });
   await expect(page.getByTestId('predict-result')).toContainText('Right!');
   await expect(page.getByTestId('predict-score')).toHaveText('Score: 1 of 1');
   await page.getByRole('button', { name: 'Show the step' }).click();

@@ -11,6 +11,7 @@ import { buildStructureScene, structureDecision } from '../structureview';
 import { buildGraphScene } from '../graphview';
 import { namesFor } from '../changes';
 import type { IndexMark } from '../indexmarks';
+import type { usePlayback } from '../usePlayback';
 
 // Draws one Scene. Layout comes from structures.ts. This file only turns boxes and arrows into SVG.
 // Each box sits in its own <g> whose CSS transform is animated, so a box slides when its position changes.
@@ -48,12 +49,14 @@ const ORPHAN_HINT = 'Not reachable through the captured roots at this step: no c
 // One arrow per source point and target point: two fields of one object may point at the same array (its start and one
 // of its cells), so the target alone does not tell arrows apart.
 const linkKey = (l: Link) => `${l.cell ?? 'n'}>${l.to}${l.port ? `p${l.port.x},${l.port.y}` : ''}${l.at ? `@${l.at.x},${l.at.y}` : ''}`;
-export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice, fullscreen = false, onToggleFullscreen }: {
+export const Structures = memo(function Structures({ scene: memoryScene, event, prev, prevScene: memoryPrevScene, settled, nullWord = 'None', source = '', cpp = false, onHoverNames, graphChoice, onGraphChoice, fullscreen = false, onToggleFullscreen, playback, count }: {
   scene: Scene; event: TraceEvent; prev?: TraceEvent; prevScene?: Scene; settled?: ReadonlySet<number>; nullWord?: string; source?: string; cpp?: boolean; onHoverNames?: (names: string[]) => void
   /** Structures the reader chose to draw as a graph instead of a grid, by array id (see ambiguousSpec in structures.ts). */
   graphChoice?: Readonly<Record<string, 'graph'>>; onGraphChoice?: (id: string) => void
   /** The drawing takes the whole window, with the code floating over it (Replay owns the state and the code window). */
   fullscreen?: boolean; onToggleFullscreen?: () => void
+  /** The page's own step bar, for the fullscreen header: fullscreen covers it, so the same controls travel with it. */
+  playback?: ReturnType<typeof usePlayback>; count?: number
 }) {
   // Two drawings of one step: the structure the pointers make, and the memory view the canvas has always drawn. The
   // toggle switches between them. When the pointers make no structure the structure view steps aside, so the memory
@@ -233,11 +236,23 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
   return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
     data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
-    <div className="structures-head"><h2>Structures <small>{structScene
-      ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
-      : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
-      : `every captured object, and each variable's plain value in its own box`}</small></h2>
-      <div className="zoom-bar" role="group" aria-label="Zoom and pan the diagram">
+      <div className="structures-head"><h2>Structures <small>{structScene
+        ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
+        : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
+        : `every captured object, and each variable's plain value in its own box`}</small></h2>
+        {/* Fullscreen fills the window over the page's step bar, so the playback controls come into this header. Rendered
+            only in fullscreen, and the bar underneath is hidden while it is up, so there is one set of controls. */}
+        {fullscreen && playback && count !== undefined && <div className="fs-steps" role="group" aria-label="Playback controls">
+          <button type="button" className="icon-button" aria-label="Previous step" title="Previous step"
+            disabled={!count || playback.index === 0} onClick={() => playback.seek(playback.index - 1)}><Icon d={ICONS.prev}/></button>
+          <output data-testid="fs-step-count">{count ? `Step ${playback.index + 1} of ${count}` : 'No steps'}</output>
+          <button type="button" className="icon-button" aria-label="Next step" title="Next step"
+            disabled={!count || playback.index === count - 1} onClick={() => playback.seek(playback.index + 1)}><Icon d={ICONS.next}/></button>
+          <button type="button" className="play-button" data-testid="fs-play" disabled={count < 2} onClick={playback.toggle}
+            title="Play the recording from here, or replay it from the first step once it is at the end"><Icon d={playback.playing ? ICONS.pause : ICONS.play}/>
+            <span className="btn-label">{playback.playing ? 'Pause' : count > 1 && playback.index === count - 1 ? 'Replay' : 'Play'}</span></button>
+        </div>}
+        <div className="zoom-bar" role="group" aria-label="Zoom and pan the diagram">
         <button type="button" aria-label="Pan left" onClick={() => pan(-240, 0)}>←</button><button type="button" aria-label="Pan up" onClick={() => pan(0, -160)}>↑</button>
         <button type="button" aria-label="Pan down" onClick={() => pan(0, 160)}>↓</button><button type="button" aria-label="Pan right" onClick={() => pan(240, 0)}>→</button>
         <button type="button" aria-label="Zoom out" onClick={() => setZ(zoom / 1.25)}>−</button><output data-testid="zoom-level">{Math.round(zoom * 100)}%</output>

@@ -25,3 +25,19 @@ test('the long hints under Run are behind ⓘ, and the header heads with the bra
   await expect(page.getByRole('note')).toContainText('press Esc then Tab');
   await expect(page.getByRole('img', { name: 'RunSight' })).toBeVisible();
 });
+
+test('a long unbroken word in the hero or a card never widens the page', async ({ page }) => {
+  // Hardening, not a fix for a reported bug: no width I measured overflows with real text, but one token with no spaces
+  // in it used to push the document wider than the window, which reads as a card cut off at the edge.
+  for (const [w, h] of [[1440, 900], [390, 844]] as [number, number][]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.goto('/');
+    await page.evaluate(() => {
+      const token = 'supercalifragilisticexpialidocious'.repeat(6);
+      const sub = document.querySelector('.subtitle'); if (sub) sub.textContent = token;
+      const what = document.querySelector('.example-card .card-what'); if (what) what.textContent = token;
+    });
+    const m = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));
+    expect(m.scrollWidth).toBe(m.innerWidth);
+  }
+});

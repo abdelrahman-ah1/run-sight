@@ -66,7 +66,7 @@ jobs:
       - run: npx vite build && node perf/budget.mjs
         working-directory: frontend
       # The backend web server must run under the venv that has uvicorn and FastAPI, not the system python3.
-      - run: npx playwright test --project=chromium
+      - run: npx playwright test --project=chromium --reporter=github
         working-directory: frontend
         env:
           CODEVIZ_PYTHON: ${{ github.workspace }}/.venv/bin/python
@@ -89,7 +89,7 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps ${{ matrix.browser }}
         working-directory: frontend
-      - run: npx playwright test --project=${{ matrix.browser }}
+      - run: npx playwright test --project=${{ matrix.browser }} --reporter=github
         working-directory: frontend
         env:
           CODEVIZ_PYTHON: ${{ github.workspace }}/.venv/bin/python
