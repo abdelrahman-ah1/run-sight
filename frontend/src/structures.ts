@@ -884,7 +884,12 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
           ? { id: v, kind: 'card', x: gx + q.d * colPitch, y: gy + q.r * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true }
           : { id: v, kind: 'card', x: gx + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
       }
-      width = Math.max(width, gx + widths[i] + GEOM.pad);
+      // The caption is drawn from the group's left edge and is usually wider than the vertices under it, so it is what
+      // the canvas has to be wide enough for: at 12px monospace a character is about 7.2px, and a cut caption reads as
+      // a broken picture.
+      const capLabel = `${(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
+      const capW = `${capLabel}: graph, ${p.vids.length} vertices`.length * 7.2 + 8;
+      width = Math.max(width, gx + Math.max(widths[i], capW) + GEOM.pad);
       const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
       if (p.spec.weights) {                                  // (to, weight) rows: the weight rides on the arrow
         const wm = new Map<string, number>();
