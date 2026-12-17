@@ -194,8 +194,25 @@ export const arrayOmitted = (n: HeapNode) => {
 const INT_TYPE = /^(int|unsigned|unsigned int|long|long long|unsigned long|unsigned long long|short|unsigned short|size_t|u?int(8|16|32|64)(_t)?)$/;
 export const isIntScalar = (v: Value) => v.kind === 'scalar' && typeof v.value === 'number' && Number.isInteger(v.value) && INT_TYPE.test(v.type);
 export const ADJ_LIMITS = { vertices: 60, edges: 300 };
-export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][] }   // rows: raw index values per vertex
+export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight)
 export interface AdjGroup { outer: string; label: string; vertices: string[] }   // label: variable names + recorded type, for the group caption
+
+// A row cell that is (to, weight): a pair of ints, as Python's (1, 4) tuple or C++'s std::pair, recorded as a 2-item
+// sequence or a 2-field record. Dijkstra and every weighted adjacency list records this way, and the plain int rule used to
+// refuse the whole structure, so a weighted graph drew nothing at all.
+function weightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: number[]; w: number[] } | null {
+  const out: number[] = [], w: number[] = [];
+  for (const it of a.items ?? []) {
+    if (it.kind !== 'ref') return null;
+    const t = heap[it.id];
+    if (!t) return null;
+    const pair = t.items && t.items.length === 2 ? t.items : t.fields ? [t.fields['first'] ?? t.fields['0'], t.fields['second'] ?? t.fields['1']] : null;
+    if (!pair || !pair[0] || !pair[1] || !isIntScalar(pair[0]) || !isIntScalar(pair[1])) return null;
+    out.push((pair[0] as unknown as { value: number }).value);
+    w.push((pair[1] as unknown as { value: number }).value);
+  }
+  return { to: out, w };
+}
 
 export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): AdjSpec[] {
   const heap = event.heap, out: AdjSpec[] = [];
@@ -216,8 +233,11 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
     const lens = inners.map((a) => a.items!.length);
     if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;     // uniform rectangle 2+ wide: a matrix, not a graph (one index per row is a graph)
-    if (inners.some((a) => !a.items!.every(isIntScalar))) continue;    // rows of anything but plain ints
-    const rows = inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const weighted = inners.map((a) => weightedRow(heap, a));
+    const allWeighted = weighted.every((w) => w !== null);
+    if (!allWeighted && inners.some((a) => !a.items!.every(isIntScalar))) continue;   // rows of plain ints, or of (to, weight) pairs
+    const rows = allWeighted ? weighted.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
     const vals = rows.flat(), edgeCount = vals.length;
     if (edgeCount > ADJ_LIMITS.edges) continue;
     const kb = known?.get(id);
@@ -229,7 +249,7 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     else if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
     else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
     else continue;
-    out.push({ outer: id, base, n: cnt, lists, rows });
+    out.push({ outer: id, base, n: cnt, lists, rows, weights: wts });
   }
   // The same graph held as a mapping: a dict whose keys are the consecutive integers base..base+n-1 and whose values are
   // arrays of ints (Python {0: [1, 2], 1: [3], ...}). Recorded as entries, so no tracer change. The same strict rules as
@@ -257,12 +277,15 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
     const lens = inners.map((a) => a.items!.length);
     if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;             // uniform rectangle: a matrix, not a graph
-    if (inners.some((a) => !a.items!.every(isIntScalar))) continue;
-    const rows = inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const weightedDict = inners.map((a) => weightedRow(heap, a));
+    const allWeightedDict = weightedDict.every((w) => w !== null);
+    if (!allWeightedDict && inners.some((a) => !a.items!.every(isIntScalar))) continue;
+    const rows = allWeightedDict ? weightedDict.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const wtsDict = allWeightedDict ? weightedDict.map((w) => w!.w) : undefined;
     const vals = rows.flat(), edgeCount = vals.length;
     if (edgeCount > ADJ_LIMITS.edges) continue;
     if (!vals.every((v) => v >= base && v < base + cnt)) continue;
-    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows });
+    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows, weights: wtsDict });
   }
   // The third shape an adjacency list takes: an array of chain heads (C++ `Edge* adj[n]` with `struct Edge { int to; Edge* next; }`).
   // Each array index is a vertex, each `to` along its chain is an out-edge. Without this the chains draw as linked boxes and the
@@ -312,6 +335,54 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
     if (base === undefined) continue;
     out.push({ outer: id, base, n: cnt, lists: heads.map((h) => h ?? `${id}#none`), rows });
+  }
+  // An edge list with no adjacency structure at all: [(0, 1), (0, 2), ...] or weighted [(4, 0, 1), ...] as Kruskal writes it.
+  // Read directly as an undirected graph: each pair is an edge, and the vertex set is the indexes it mentions. Strict, so a
+  // list of points or coordinates is not mistaken for a graph: every item must be the same 2- or 3-int shape, the indexes
+  // must fill 0..n-1 with no gaps (or 1..n), there must be at least two edges, and at least n-1 of them.
+  for (const id of Object.keys(heap)) {
+    const arr = heap[id];
+    if (!isArray(arr) || !arr.items || arrayOmitted(arr) > 0) continue;
+    if (arr.items.length < 2 || arr.items.length > ADJ_LIMITS.edges) continue;
+    const shapes: number[] = [];
+    const triples: [number, number, number][] = [], pairs: [number, number][] = [];
+    let ok = true;
+    for (const it of arr.items) {
+      if (it.kind !== 'ref') { ok = false; break; }
+      const t = heap[it.id];
+      const items = t?.items;
+      if (!items || (items.length !== 2 && items.length !== 3) || !items.every(isIntScalar)) { ok = false; break; }
+      // A tuple or pair, never a row of an array: a matrix is a grid of rows, not a list of edges, and reading its rows as
+      // (w, u, v) triples would draw a graph where the reader asked for a grid.
+      if (!['tuple', 'pair', 'std::pair', 'std::tuple'].includes(t.type) && !t.fields) { ok = false; break; }
+      const v = items.map((x) => (x as unknown as { value: number }).value);
+      shapes.push(items.length);
+      if (v.length === 2) pairs.push([v[0], v[1]]); else triples.push([v[0], v[1], v[2]]);
+    }
+    if (!ok || new Set(shapes).size !== 1) continue;
+    const idx = shapes[0] === 2 ? pairs.flat() : triples.flatMap(([, u, v]) => [u, v]);
+    const lo = Math.min(...idx), hi = Math.max(...idx);
+    const cnt = hi - lo + 1;
+    if (lo !== 0 && lo !== 1) continue;                                    // indexes start at 0 or 1, nothing else
+    if (cnt < 2 || cnt > ADJ_LIMITS.vertices) continue;
+    if (new Set(idx).size !== cnt) continue;                               // a gap means it is not a vertex set
+    const edgesN = pairs.length + triples.length;
+    if (edgesN < cnt - 1) continue;                                        // fewer edges than a spanning tree: not a graph
+    const rows: number[][] = Array.from({ length: cnt }, () => []);
+    const ws: number[][] = Array.from({ length: cnt }, () => []);
+    const addEdge = (u: number, v: number, w?: number) => {
+      const a = u - lo, b = v - lo;
+      if (a < 0 || b < 0 || a >= cnt || b >= cnt || a === b) return false;
+      rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
+      if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
+      return true;
+    };
+    let bad = false;
+    for (const [u, v] of pairs) if (!addEdge(u, v)) { bad = true; break; }
+    if (!bad) for (const [w, u, v] of triples) if (!addEdge(u, v, w)) { bad = true; break; }
+    if (bad) continue;
+    if (rows.flat().length > ADJ_LIMITS.edges * 2) continue;
+    out.push({ outer: id, base: lo as 0 | 1, n: cnt, lists: Array.from({ length: cnt }, (_, i) => `${id}#edge${i}`), rows, weights: triples.length ? ws : undefined });
   }
   return out;
 }
@@ -787,7 +858,13 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
       width = Math.max(width, GEOM.pad + (Math.max(...sx.values()) - origin) * slot + CIRCLE + GEOM.pad);
       totalH = Math.max(totalH, gx0 + depth * rowTall + CIRCLE + GEOM.belowH / 2);
       gx0 = totalH + 10;   // a second adjacency list draws below the first
-      graphLinks.push(...graphLinksFor(vids, edges, count, (id) => ord.get(id) ?? 0, boxes));
+      const gl = graphLinksFor(vids, edges, count, (id) => ord.get(id) ?? 0, boxes);
+      if (spec.weights) {                                    // (to, weight) rows: the weight rides on the arrow
+        const wm = new Map<string, number>();
+        spec.weights.forEach((ws, r) => ws.forEach((w, k) => { const t = `${spec.outer}#${spec.rows[r][k]}`; wm.set([`${spec.outer}#${r + spec.base}`, t].sort().join('|'), w); }));
+        for (const l of gl) { const w = wm.get([l.from, l.to].sort().join('|')); if (w !== undefined && !l.label) l.label = String(w); }
+      }
+      graphLinks.push(...gl);
     }
   } else state.gaOrigin = undefined;
   const links: Link[] = [];
