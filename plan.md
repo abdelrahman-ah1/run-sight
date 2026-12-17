@@ -1,4 +1,4 @@
-# Code Visualizer — Build Plan (v2.1)
+# RunSight — Build Plan (v2.1)
 
 An interactive web platform that takes unmodified source code (Python, C++) and renders its runtime execution: memory, pointers, heap, and data structures, with forward/backward stepping.
 

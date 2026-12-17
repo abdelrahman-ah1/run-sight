@@ -1,6 +1,6 @@
 # Coding agent guide
 
-Instructions for coding agents working on Code Visualizer in Cursor, Antigravity or Copilot.
+Instructions for coding agents working on RunSight in Cursor, Antigravity or Copilot.
 
 ## Start here
 
