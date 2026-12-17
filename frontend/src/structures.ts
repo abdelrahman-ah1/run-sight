@@ -854,23 +854,37 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
       const fresh = layeredLayout({ ids: vids, out: edges });
       const sx = stabilize(fresh, state.gx), lo = Math.min(...sx.values());
       let origin = state.gaOrigin ?? lo; if (lo < origin || lo - origin > 2) origin = lo; state.gaOrigin = origin;
-      const pos = new Map(vids.map((v) => [v, { x: sx.get(v)!, d: fresh.get(v)!.d }]));
+      // A graph with more layers than a screen height can hold is laid out left to right instead of top to bottom: the
+      // layer becomes the column, and the cross position becomes a rank within its own layer. Kruskal's forest (8
+      // vertices over 5 layers) went from 57% and 32px circles to full width at a readable size.
       const depth = Math.max(0, ...vids.map((v) => fresh.get(v)!.d));
-      return { spec, vids, ord, edges, count, pos, origin, depth };
+      const flat = depth > 3;
+      const rank = new Map<string, number>();
+      if (flat) for (let d = 0; d <= depth; d++) vids.filter((v) => fresh.get(v)!.d === d).sort((a, b) => sx.get(a)! - sx.get(b)!).forEach((v, i) => rank.set(v, i));
+      const pos = new Map(vids.map((v) => [v, { x: sx.get(v)!, d: fresh.get(v)!.d, r: rank.get(v) ?? 0 }]));
+      return { spec, vids, ord, edges, count, pos, origin, depth, flat };
     });
-    const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY;
-    const heights = plans.map((p) => p.depth * rowTall + CIRCLE + GEOM.belowH / 2);
-    const graphH = heights.reduce((a, b) => a + b, 0) + 10 * Math.max(0, plans.length - 1);
+    const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY, colPitch = CIRCLE + 96;
+    // A flat plan is as tall as its widest layer, not as deep as its longest path.
+    const heights = plans.map((p) => (p.flat ? Math.max(1, ...[...p.pos.values()].map((q) => q.r)) * rowTall + CIRCLE : p.depth * rowTall + CIRCLE) + GEOM.belowH / 2);
+    const widths = plans.map((p) => (p.flat ? p.depth * colPitch : (Math.max(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot) + CIRCLE);
+    // Two graphs side by side, not stacked: Kruskal draws the edge list and the forest it builds, and stacking them made
+    // one tall narrow picture that had to shrink to 57%. Beside each other they keep their size. They only stack when
+    // the row would be wider than the canvas has room for.
+    const sideBySide = plans.length > 1 && widths.reduce((a, b) => a + b, 0) + 24 * (plans.length - 1) <= 1000;
+    const graphH = sideBySide ? Math.max(...heights) : heights.reduce((a, b) => a + b, 0) + 10 * Math.max(0, plans.length - 1);
     for (const b of Object.values(boxes)) b.y += graphH + 10;
     for (const v of values) v.y += graphH + 10;
     totalH += graphH + 10;
-    let gy = GEOM.tagH;
+    let gy = GEOM.tagH, gx = GEOM.pad;
     plans.forEach((p, i) => {
       for (const v of p.vids) {
         const q = p.pos.get(v)!;
-        boxes[v] = { id: v, kind: 'card', x: GEOM.pad + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
+        boxes[v] = p.flat
+          ? { id: v, kind: 'card', x: gx + q.d * colPitch, y: gy + q.r * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true }
+          : { id: v, kind: 'card', x: gx + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
       }
-      width = Math.max(width, GEOM.pad + (Math.max(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot + CIRCLE + GEOM.pad);
+      width = Math.max(width, gx + widths[i] + GEOM.pad);
       const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
       if (p.spec.weights) {                                  // (to, weight) rows: the weight rides on the arrow
         const wm = new Map<string, number>();
@@ -878,7 +892,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
         for (const l of gl) { const w = wm.get([l.from, l.to].sort().join('|')); if (w !== undefined && !l.label) l.label = String(w); }
       }
       graphLinks.push(...gl);
-      gy += heights[i] + 10;   // a second adjacency list draws below the first
+      if (sideBySide) gx += widths[i] + 24; else gy += heights[i] + 10;   // a second adjacency list draws beside the first, or below it
     });
   } else state.gaOrigin = undefined;
   const links: Link[] = [];
