@@ -107,7 +107,10 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
     if (graphBox) {
       const z = Math.min(1.5, (el.clientWidth - 16) / (graphBox.w + 16), (el.clientHeight - 16) / (graphBox.h + 16));
       setZ(z);
-      el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * Math.max(z, 1) - 8), top: Math.max(0, (graphBox.y0 + offY - 8) * Math.max(z, 1) - 8) });
+      // Scroll after the zoom has been applied and laid out: scrolling in the same tick used the old scale and landed on
+      // the memory view instead of the graph.
+      const go = () => el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * z - 8), top: Math.max(0, (graphBox.y0 + offY - 40) * z - 8) });   // 40: room for the group caption above the vertices
+      requestAnimationFrame(() => requestAnimationFrame(go));
       return;
     }
     setZ(Math.min(1.5, (el.clientWidth - 12) / totalW, (el.clientHeight - 12) / totalH)); el?.scrollTo({ left: 0, top: 0 });
