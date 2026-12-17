@@ -231,6 +231,88 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     else continue;
     out.push({ outer: id, base, n: cnt, lists, rows });
   }
+  // The same graph held as a mapping: a dict whose keys are the consecutive integers base..base+n-1 and whose values are
+  // arrays of ints (Python {0: [1, 2], 1: [3], ...}). Recorded as entries, so no tracer change. The same strict rules as
+  // the array form: every value array referenced exactly once, int cells only, no cut-off row, the uniform-rectangle
+  // rejection, and the caps. Without this a BFS over a dict of lists drew no graph at all.
+  for (const id of Object.keys(heap)) {
+    const n = heap[id];
+    if (!n.entries || n.entries.length < 2 || n.entries.length > ADJ_LIMITS.vertices) continue;
+    const keys = n.entries.map(([k]) => (isIntScalar(k) ? (k as { value: number }).value : NaN));
+    if (keys.some((k) => Number.isNaN(k))) continue;
+    const sorted = [...keys].sort((a, b) => a - b);
+    const base = sorted[0], cnt = sorted.length;
+    if (sorted.some((k, i) => k !== base + i)) continue;                       // keys must be the consecutive vertex set
+    const byKey = new Map<number, Value>();
+    n.entries.forEach(([k, v], i) => byKey.set(keys[i], v));
+    const lists: string[] = [];
+    let bad = false;
+    for (let i = 0; i < cnt && !bad; i++) {
+      const v = byKey.get(base + i)!;
+      if (v.kind !== 'ref' || v.id === id || (refs.get(v.id) ?? 0) !== 1) { bad = true; break; }
+      lists.push(v.id);
+    }
+    if (bad || new Set(lists).size !== lists.length) continue;
+    const inners = lists.map((l) => heap[l]);
+    if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
+    const lens = inners.map((a) => a.items!.length);
+    if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;             // uniform rectangle: a matrix, not a graph
+    if (inners.some((a) => !a.items!.every(isIntScalar))) continue;
+    const rows = inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const vals = rows.flat(), edgeCount = vals.length;
+    if (edgeCount > ADJ_LIMITS.edges) continue;
+    if (!vals.every((v) => v >= base && v < base + cnt)) continue;
+    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows });
+  }
+  // The third shape an adjacency list takes: an array of chain heads (C++ `Edge* adj[n]` with `struct Edge { int to; Edge* next; }`).
+  // Each array index is a vertex, each `to` along its chain is an out-edge. Without this the chains draw as linked boxes and the
+  // graph never appears, which is the gap a BFS over an Edge list hit. Same strictness: every head and every chain node
+  // referenced once (so nothing is hidden that something else still points at), int `to` values in range, and the caps.
+  for (const id of Object.keys(heap)) {
+    const arr = heap[id];
+    if (!isArray(arr) || !arr.items || arrayOmitted(arr) > 0) continue;
+    const cnt = arr.items.length;
+    if (cnt < 2 || cnt > ADJ_LIMITS.vertices) continue;
+    const heads = arr.items.map((x) => (x.kind === 'ref' ? x.id : null));
+    const recs = heads.filter((h): h is string => !!h && !!heap[h] && isRecord(heap[h]!));
+    if (recs.length < 2 || recs.length !== heads.filter(Boolean).length) continue;   // null slots are fine, non-record items are not
+    const type = heap[recs[0]].type;
+    if (!recs.every((r) => heap[r].type === type)) continue;
+    const node = heap[recs[0]];
+    const toField = Object.entries(node.fields ?? {}).find(([, v]) => isIntScalar(v))?.[0];
+    const nextField = Object.entries(node.fields ?? {}).find(([k, v]) => v.kind === 'ref' || (v.kind === 'scalar' && v.value === null))?.[0];
+    if (!toField || !nextField || nextField === toField) continue;
+    if (!recs.every((r) => { const tv = heap[r].fields?.[toField]; return !!tv && isIntScalar(tv); })) continue;
+    const rows: number[][] = [];
+    let edges = 0, bad = false;
+    for (const h of heads) {
+      const vals: number[] = [];
+      const seen = new Set<string>();
+      let cur = h;
+      while (cur && !bad) {
+        if (seen.has(cur) || (refs.get(cur) ?? 0) !== 1) { bad = true; break; }   // a cycle or a shared chain: refuse
+        seen.add(cur);
+        const n2 = heap[cur];
+        if (!n2 || n2.type !== type) { bad = true; break; }
+        const tv = n2.fields![toField];
+        if (!isIntScalar(tv)) { bad = true; break; }
+        vals.push((tv as unknown as { value: number }).value);
+        const nx = n2.fields![nextField];
+        cur = nx && nx.kind === 'ref' ? nx.id : null;
+        if (vals.length > ADJ_LIMITS.edges) { bad = true; break; }
+      }
+      edges += vals.length;
+      if (bad || edges > ADJ_LIMITS.edges) { bad = true; break; }
+      rows.push(vals);
+    }
+    if (bad) continue;
+    const vals = rows.flat();
+    let base: 0 | 1 | undefined;
+    if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
+    else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
+    if (base === undefined) continue;
+    out.push({ outer: id, base, n: cnt, lists: heads.map((h) => h ?? `${id}#none`), rows });
+  }
   return out;
 }
 
