@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json }
       # System Python 3.12, not setup-python: setup-python puts its own libpython on LD_LIBRARY_PATH, and Ubuntu's gdb
       # then runs its embedded Python against a mixed install: every C++ trace died with "No module named 'math'".
@@ -80,8 +80,8 @@ jobs:
       matrix:
         browser: [firefox, webkit]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: '22', cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: sudo apt-get update && sudo apt-get install -y g++ gdb python3-venv
       - run: python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # bubblewrap inside the containers needs user namespaces, which Ubuntu 24.04 restricts (deploy/setup.sh does the same).
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: docker build -t code-visualizer:ci .
