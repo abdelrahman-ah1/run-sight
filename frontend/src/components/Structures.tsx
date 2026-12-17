@@ -93,9 +93,60 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const withVars = showVars && event.frames.length > 0, offX = withVars ? FRAMES_W : 0, offY = withVars ? HEAP_TOP : 0;
   const totalW = scene.width + offX, totalH = Math.max(scene.height + offY, withVars ? frameLayout.height + 10 : 0);
   const userZoom = useRef(false);   // once the reader sets a zoom, the panel stops fitting scenes for them
-  const setZ = (z: number) => { userZoom.current = true; setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100))); };
+  const applyZ = (z: number) => setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100)));
+  // With a graph on the canvas, a zoom change brings the graph back into view: at 100% the drawing grew to the left and
+  // the frames column ended up over its first vertex, because the scroll was left where the smaller zoom had put it.
+  const goToGraph = (z: number) => {
+    const el = box.current; if (!el || !graphBox) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * z - 8), top: Math.max(0, (graphBox.y0 + offY - 40) * z - 8) })));
+  };
+  const setZ = (z: number) => { userZoom.current = true; const q = Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100)); applyZ(q); goToGraph(q); };
   const pan = (dx: number, dy: number) => box.current?.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
-  const fit = () => { const el = box.current; if (el) setZ(Math.min(1.5, (el.clientWidth - 12) / totalW, (el.clientHeight - 12) / totalH)); el?.scrollTo({ left: 0, top: 0 }); };
+  // With a graph on the canvas the graph is what Fit all fits: fitting the whole scene to a tall memory view shrank the
+  // graph to about 20% and made it unreadable, which defeats switching the structure view on in the first place.
+  const graphBox = useMemo(() => {
+    const groups = scene.adjGroups ?? [];
+    if (!groups.length) return null;
+    const pts = groups.flatMap((g) => g.vertices.map((v) => scene.boxes[v])).filter(Boolean) as { x: number; y: number; w: number; h: number }[];
+    if (!pts.length) return null;
+    const x0 = Math.min(...pts.map((b) => b.x)), y0 = Math.min(...pts.map((b) => b.y));
+    return { x0, y0, w: Math.max(...pts.map((b) => b.x + b.w)) - x0, h: Math.max(...pts.map((b) => b.y + b.h)) - y0 };
+  }, [scene]);
+  const fit = () => {
+    const el = box.current; if (!el) return;
+    if (graphBox) {
+      // 56, not 16: the group caption sits 40px above the top row, and without room for it the last row was cut off.
+      const z = Math.min(1.5, (el.clientWidth - 16) / (graphBox.w + 16), (el.clientHeight - 56) / (graphBox.h + 16));
+      applyZ(z);
+      // Scroll after the zoom has been applied and laid out: scrolling in the same tick used the old scale and landed on
+      // the memory view instead of the graph.
+      const go = () => el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * z - 8), top: Math.max(0, (graphBox.y0 + offY - 40) * z - 8) });   // 40: room for the group caption above the vertices
+      requestAnimationFrame(() => requestAnimationFrame(go));
+      return;
+    }
+    setZ(Math.min(1.5, (el.clientWidth - 12) / totalW, (el.clientHeight - 12) / totalH)); el?.scrollTo({ left: 0, top: 0 });
+  };
+  // Coming into the structure view with a graph: fit to it straight away, so the first thing on screen is the graph.
+  const fittedFor = useRef<string | null>(null);
+  useEffect(() => {
+    const key = graphBox ? (scene.adjGroups ?? []).map((g) => g.outer).join(',') : null;
+    const el = box.current;
+    // A graph can grow while the reader steps through a run (Kruskal's forest gains a tree, a matrix gains a row). If it
+    // no longer fits the zoom it was fitted at, fit it again instead of cropping it. A zoom the reader chose is left alone.
+    const overflow = !!graphBox && !!el && !userZoom.current
+      && (graphBox.w * zoom > el.clientWidth - 16 || graphBox.h * zoom > el.clientHeight - 56);
+    if (key && (key !== fittedFor.current || overflow)) { fittedFor.current = key; fit(); }
+    if (!key) fittedFor.current = null;
+  });
+  // The panel changes height when the structure view opens and when the window resizes, and the first fit can land
+  // before that size is settled. Re-fit whenever the box itself changes size, unless the reader set a zoom.
+  useEffect(() => {
+    const el = box.current; if (!el || !graphBox) return;
+    let raf = 0;
+    const ro = new ResizeObserver(() => { if (userZoom.current) return; cancelAnimationFrame(raf); raf = requestAnimationFrame(() => fit()); });
+    ro.observe(el);
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  }, [graphBox]);
   const { changed } = useMemo(() => changedBetween(prev, event), [prev, event]);
   const linkField = useMemo(() => linkFieldsByType(event.heap), [event]);
   const summaries = scene.lanes.map((lane) => laneSummary(lane, event, scene, nullWord));
@@ -236,12 +287,12 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
   return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
     data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
-      <div className="structures-head"><h2>Structures <small>{structScene
-        ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
-        : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
-        : `every captured object, and each variable's plain value in its own box`}</small></h2>
-        {/* Fullscreen fills the window over the page's step bar, so the playback controls come into this header. Rendered
-            only in fullscreen, and the bar underneath is hidden while it is up, so there is one set of controls. */}
+    <div className="structures-head"><h2>Structures <small>{adjGroups.length
+      ? `the adjacency list drawn as a graph: ${adjGroups.reduce((n, g) => n + g.vertices.length, 0)} vertices, ${scene.links.filter((l) => l.from.includes('#') && l.to.includes('#')).length} edges`
+      : structScene
+      ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
+      : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
+      : `every captured object, and each variable's plain value in its own box`}</small></h2>
         {fullscreen && playback && count !== undefined && <div className="fs-steps" role="group" aria-label="Playback controls">
           <button type="button" className="icon-button" aria-label="Previous step" title="Previous step"
             disabled={!count || playback.index === 0} onClick={() => playback.seek(playback.index - 1)}><Icon d={ICONS.prev}/></button>

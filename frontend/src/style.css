@@ -297,7 +297,9 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .structures.is-fullscreen .structures-head { justify-content:flex-start; }
 .structures.is-fullscreen .zoom-bar { margin-left:auto; }
 .replay-root:has(.structures.is-fullscreen) .sticky-bar { display:none; }
-.structure-choice { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 6px; }
+/* A row of its own, with air under it: the drawing starts immediately below, and with only 6px the Matrix | Graph
+   buttons read as floating over the canvas and the frame card under them. */
+.structure-choice { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:0 0 4px; margin:2px 0 8px; flex:0 0 auto; }
 .amb-switch { display:inline-flex; align-items:center; gap:2px; font-size:.8rem; color:var(--muted); }
 .amb-switch .amb-what { margin-right:4px; font-family:var(--mono); }
 .amb-switch button { padding:2px 8px; min-height:28px; font-size:.8rem; border-radius:999px; background:transparent; }

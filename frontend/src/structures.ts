@@ -194,8 +194,25 @@ export const arrayOmitted = (n: HeapNode) => {
 const INT_TYPE = /^(int|unsigned|unsigned int|long|long long|unsigned long|unsigned long long|short|unsigned short|size_t|u?int(8|16|32|64)(_t)?)$/;
 export const isIntScalar = (v: Value) => v.kind === 'scalar' && typeof v.value === 'number' && Number.isInteger(v.value) && INT_TYPE.test(v.type);
 export const ADJ_LIMITS = { vertices: 60, edges: 300 };
-export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][] }   // rows: raw index values per vertex
+export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight)
 export interface AdjGroup { outer: string; label: string; vertices: string[] }   // label: variable names + recorded type, for the group caption
+
+// A row cell that is (to, weight): a pair of ints, as Python's (1, 4) tuple or C++'s std::pair, recorded as a 2-item
+// sequence or a 2-field record. Dijkstra and every weighted adjacency list records this way, and the plain int rule used to
+// refuse the whole structure, so a weighted graph drew nothing at all.
+function weightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: number[]; w: number[] } | null {
+  const out: number[] = [], w: number[] = [];
+  for (const it of a.items ?? []) {
+    if (it.kind !== 'ref') return null;
+    const t = heap[it.id];
+    if (!t) return null;
+    const pair = t.items && t.items.length === 2 ? t.items : t.fields ? [t.fields['first'] ?? t.fields['0'], t.fields['second'] ?? t.fields['1']] : null;
+    if (!pair || !pair[0] || !pair[1] || !isIntScalar(pair[0]) || !isIntScalar(pair[1])) return null;
+    out.push((pair[0] as unknown as { value: number }).value);
+    w.push((pair[1] as unknown as { value: number }).value);
+  }
+  return { to: out, w };
+}
 
 export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): AdjSpec[] {
   const heap = event.heap, out: AdjSpec[] = [];
@@ -216,8 +233,11 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
     const lens = inners.map((a) => a.items!.length);
     if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;     // uniform rectangle 2+ wide: a matrix, not a graph (one index per row is a graph)
-    if (inners.some((a) => !a.items!.every(isIntScalar))) continue;    // rows of anything but plain ints
-    const rows = inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const weighted = inners.map((a) => weightedRow(heap, a));
+    const allWeighted = weighted.every((w) => w !== null);
+    if (!allWeighted && inners.some((a) => !a.items!.every(isIntScalar))) continue;   // rows of plain ints, or of (to, weight) pairs
+    const rows = allWeighted ? weighted.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
     const vals = rows.flat(), edgeCount = vals.length;
     if (edgeCount > ADJ_LIMITS.edges) continue;
     const kb = known?.get(id);
@@ -229,7 +249,143 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     else if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
     else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
     else continue;
-    out.push({ outer: id, base, n: cnt, lists, rows });
+    out.push({ outer: id, base, n: cnt, lists, rows, weights: wts });
+  }
+  // The same graph held as a mapping: a dict whose keys are the consecutive integers base..base+n-1 and whose values are
+  // arrays of ints (Python {0: [1, 2], 1: [3], ...}). Recorded as entries, so no tracer change. The same strict rules as
+  // the array form: every value array referenced exactly once, int cells only, no cut-off row, the uniform-rectangle
+  // rejection, and the caps. Without this a BFS over a dict of lists drew no graph at all.
+  for (const id of Object.keys(heap)) {
+    const n = heap[id];
+    if (!n.entries || n.entries.length < 2 || n.entries.length > ADJ_LIMITS.vertices) continue;
+    const keys = n.entries.map(([k]) => (isIntScalar(k) ? (k as { value: number }).value : NaN));
+    if (keys.some((k) => Number.isNaN(k))) continue;
+    const sorted = [...keys].sort((a, b) => a - b);
+    const base = sorted[0], cnt = sorted.length;
+    if (sorted.some((k, i) => k !== base + i)) continue;                       // keys must be the consecutive vertex set
+    const byKey = new Map<number, Value>();
+    n.entries.forEach(([k, v], i) => byKey.set(keys[i], v));
+    const lists: string[] = [];
+    let bad = false;
+    for (let i = 0; i < cnt && !bad; i++) {
+      const v = byKey.get(base + i)!;
+      if (v.kind !== 'ref' || v.id === id || (refs.get(v.id) ?? 0) !== 1) { bad = true; break; }
+      lists.push(v.id);
+    }
+    if (bad || new Set(lists).size !== lists.length) continue;
+    const inners = lists.map((l) => heap[l]);
+    if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
+    const lens = inners.map((a) => a.items!.length);
+    if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;             // uniform rectangle: a matrix, not a graph
+    const weightedDict = inners.map((a) => weightedRow(heap, a));
+    const allWeightedDict = weightedDict.every((w) => w !== null);
+    if (!allWeightedDict && inners.some((a) => !a.items!.every(isIntScalar))) continue;
+    const rows = allWeightedDict ? weightedDict.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
+    const wtsDict = allWeightedDict ? weightedDict.map((w) => w!.w) : undefined;
+    const vals = rows.flat(), edgeCount = vals.length;
+    if (edgeCount > ADJ_LIMITS.edges) continue;
+    if (!vals.every((v) => v >= base && v < base + cnt)) continue;
+    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows, weights: wtsDict });
+  }
+  // The third shape an adjacency list takes: an array of chain heads (C++ `Edge* adj[n]` with `struct Edge { int to; Edge* next; }`).
+  // Each array index is a vertex, each `to` along its chain is an out-edge. Without this the chains draw as linked boxes and the
+  // graph never appears, which is the gap a BFS over an Edge list hit. Same strictness: every head and every chain node
+  // referenced once (so nothing is hidden that something else still points at), int `to` values in range, and the caps.
+  for (const id of Object.keys(heap)) {
+    const arr = heap[id];
+    if (!isArray(arr) || !arr.items || arrayOmitted(arr) > 0) continue;
+    const cnt = arr.items.length;
+    if (cnt < 2 || cnt > ADJ_LIMITS.vertices) continue;
+    const heads = arr.items.map((x) => (x.kind === 'ref' ? x.id : null));
+    const recs = heads.filter((h): h is string => !!h && !!heap[h] && isRecord(heap[h]!));
+    if (recs.length < 2 || recs.length !== heads.filter(Boolean).length) continue;   // null slots are fine, non-record items are not
+    const type = heap[recs[0]].type;
+    if (!recs.every((r) => heap[r].type === type)) continue;
+    const node = heap[recs[0]];
+    const toField = Object.entries(node.fields ?? {}).find(([, v]) => isIntScalar(v))?.[0];
+    const nextField = Object.entries(node.fields ?? {}).find(([k, v]) => v.kind === 'ref' || (v.kind === 'scalar' && v.value === null))?.[0];
+    if (!toField || !nextField || nextField === toField) continue;
+    if (!recs.every((r) => { const tv = heap[r].fields?.[toField]; return !!tv && isIntScalar(tv); })) continue;
+    const rows: number[][] = [];
+    let edges = 0, bad = false;
+    for (const h of heads) {
+      const vals: number[] = [];
+      const seen = new Set<string>();
+      let cur = h;
+      while (cur && !bad) {
+        if (seen.has(cur) || (refs.get(cur) ?? 0) !== 1) { bad = true; break; }   // a cycle or a shared chain: refuse
+        seen.add(cur);
+        const n2 = heap[cur];
+        if (!n2 || n2.type !== type) { bad = true; break; }
+        const tv = n2.fields![toField];
+        if (!isIntScalar(tv)) { bad = true; break; }
+        vals.push((tv as unknown as { value: number }).value);
+        const nx = n2.fields![nextField];
+        cur = nx && nx.kind === 'ref' ? nx.id : null;
+        if (vals.length > ADJ_LIMITS.edges) { bad = true; break; }
+      }
+      edges += vals.length;
+      if (bad || edges > ADJ_LIMITS.edges) { bad = true; break; }
+      rows.push(vals);
+    }
+    if (bad) continue;
+    const vals = rows.flat();
+    let base: 0 | 1 | undefined;
+    if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
+    else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
+    if (base === undefined) continue;
+    out.push({ outer: id, base, n: cnt, lists: heads.map((h) => h ?? `${id}#none`), rows });
+  }
+  // An edge list with no adjacency structure at all: [(0, 1), (0, 2), ...] or weighted [(4, 0, 1), ...] as Kruskal writes it.
+  // Read directly as an undirected graph: each pair is an edge, and the vertex set is the indexes it mentions. Strict, so a
+  // list of points or coordinates is not mistaken for a graph: every item must be the same 2- or 3-int shape, the indexes
+  // must fill 0..n-1 with no gaps (or 1..n), there must be at least two edges, and at least n-1 of them.
+  for (const id of Object.keys(heap)) {
+    const arr = heap[id];
+    if (!isArray(arr) || !arr.items || arrayOmitted(arr) > 0) continue;
+    if (arr.items.length < 2 || arr.items.length > ADJ_LIMITS.edges) continue;
+    const shapes: number[] = [];
+    const triples: [number, number, number][] = [], pairs: [number, number][] = [];
+    let ok = true;
+    for (const it of arr.items) {
+      if (it.kind !== 'ref') { ok = false; break; }
+      const t = heap[it.id];
+      const items = t?.items;
+      if (!items || (items.length !== 2 && items.length !== 3) || !items.every(isIntScalar)) { ok = false; break; }
+      // A tuple or pair, never a row of an array: a matrix is a grid of rows, not a list of edges, and reading its rows as
+      // (w, u, v) triples would draw a graph where the reader asked for a grid.
+      if (!['tuple', 'pair', 'std::pair', 'std::tuple'].includes(t.type) && !t.fields) { ok = false; break; }
+      const v = items.map((x) => (x as unknown as { value: number }).value);
+      shapes.push(items.length);
+      if (v.length === 2) pairs.push([v[0], v[1]]); else triples.push([v[0], v[1], v[2]]);
+    }
+    if (!ok || new Set(shapes).size !== 1) continue;
+    const idx = shapes[0] === 2 ? pairs.flat() : triples.flatMap(([, u, v]) => [u, v]);
+    const lo = Math.min(...idx), hi = Math.max(...idx);
+    const cnt = hi - lo + 1;
+    if (lo !== 0 && lo !== 1) continue;                                    // indexes start at 0 or 1, nothing else
+    if (cnt < 2 || cnt > ADJ_LIMITS.vertices) continue;
+    if (new Set(idx).size !== cnt) continue;                               // a gap means it is not a vertex set
+    const edgesN = pairs.length + triples.length;
+    if (edgesN < cnt - 1) continue;                                        // fewer edges than a spanning tree: not a graph
+    const rows: number[][] = Array.from({ length: cnt }, () => []);
+    const ws: number[][] = Array.from({ length: cnt }, () => []);
+    // A self-loop (an edge from a vertex to itself, or a Kruskal row that reads as one) is dropped, not fatal: refusing
+    // the whole list drew nothing at all for a program that is otherwise a graph.
+    const addEdge = (u: number, v: number, w?: number) => {
+      const a = u - lo, b = v - lo;
+      if (a === b) return true;
+      if (a < 0 || b < 0 || a >= cnt || b >= cnt) return false;
+      rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
+      if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
+      return true;
+    };
+    let bad = false;
+    for (const [u, v] of pairs) if (!addEdge(u, v)) { bad = true; break; }
+    if (!bad) for (const [w, u, v] of triples) if (!addEdge(u, v, w)) { bad = true; break; }
+    if (bad) continue;
+    if (rows.flat().length > ADJ_LIMITS.edges * 2) continue;
+    out.push({ outer: id, base: lo as 0 | 1, n: cnt, lists: Array.from({ length: cnt }, (_, i) => `${id}#edge${i}`), rows, weights: triples.length ? ws : undefined });
   }
   return out;
 }
@@ -683,9 +839,11 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   // positions remembered by synthetic vertex id (outer#label), so a vertex keeps its place across steps.
   const CIRCLE = 56;
   if (adjSpecs.length) {
-    const y0 = (occupied.length || flatIds.length || treeIds.length || gs.vertices.length ? totalH + 10 : 0) + GEOM.tagH;
-    let gx0 = y0;
-    for (const spec of adjSpecs) {
+    // The graph is drawn at the top: in Structure view it is the drawing the reader came for, and the memory view follows
+    // under it. So the graph is laid out first, everything already placed (the value band, the lanes, the cards, the trees)
+    // moves down by its height, and only then are the vertices given their places. The band shift is the same move the
+    // card band above a pointer array already makes.
+    const plans = adjSpecs.map((spec) => {
       const vids = spec.lists.map((_, i) => `${spec.outer}#${i + spec.base}`), vset = new Set(vids), ord = new Map(vids.map((v, i) => [v, i]));
       const edges = new Map<string, string[]>(), count = new Map<string, number>();
       spec.rows.forEach((cols, r) => {
@@ -696,17 +854,51 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
       const fresh = layeredLayout({ ids: vids, out: edges });
       const sx = stabilize(fresh, state.gx), lo = Math.min(...sx.values());
       let origin = state.gaOrigin ?? lo; if (lo < origin || lo - origin > 2) origin = lo; state.gaOrigin = origin;
-      const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY;
-      let depth = 0;
-      for (const v of vids) {
-        const q = fresh.get(v)!; depth = Math.max(depth, q.d);
-        boxes[v] = { id: v, kind: 'card', x: GEOM.pad + (sx.get(v)! - origin) * slot, y: gx0 + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
+      // A graph with more layers than a screen height can hold is laid out left to right instead of top to bottom: the
+      // layer becomes the column, and the cross position becomes a rank within its own layer. Kruskal's forest (8
+      // vertices over 5 layers) went from 57% and 32px circles to full width at a readable size.
+      const depth = Math.max(0, ...vids.map((v) => fresh.get(v)!.d));
+      const flat = depth > 3;
+      const rank = new Map<string, number>();
+      if (flat) for (let d = 0; d <= depth; d++) vids.filter((v) => fresh.get(v)!.d === d).sort((a, b) => sx.get(a)! - sx.get(b)!).forEach((v, i) => rank.set(v, i));
+      const pos = new Map(vids.map((v) => [v, { x: sx.get(v)!, d: fresh.get(v)!.d, r: rank.get(v) ?? 0 }]));
+      return { spec, vids, ord, edges, count, pos, origin, depth, flat };
+    });
+    const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY, colPitch = CIRCLE + 96;
+    // A flat plan is as tall as its widest layer, not as deep as its longest path.
+    const heights = plans.map((p) => (p.flat ? Math.max(1, ...[...p.pos.values()].map((q) => q.r)) * rowTall + CIRCLE : p.depth * rowTall + CIRCLE) + GEOM.belowH / 2);
+    const widths = plans.map((p) => (p.flat ? p.depth * colPitch : (Math.max(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot) + CIRCLE);
+    // Two graphs side by side, not stacked: Kruskal draws the edge list and the forest it builds, and stacking them made
+    // one tall narrow picture that had to shrink to 57%. Beside each other they keep their size. They only stack when
+    // the row would be wider than the canvas has room for.
+    const sideBySide = plans.length > 1 && widths.reduce((a, b) => a + b, 0) + 24 * (plans.length - 1) <= 1000;
+    const graphH = sideBySide ? Math.max(...heights) : heights.reduce((a, b) => a + b, 0) + 10 * Math.max(0, plans.length - 1);
+    for (const b of Object.values(boxes)) b.y += graphH + 10;
+    for (const v of values) v.y += graphH + 10;
+    totalH += graphH + 10;
+    let gy = GEOM.tagH, gx = GEOM.pad;
+    plans.forEach((p, i) => {
+      for (const v of p.vids) {
+        const q = p.pos.get(v)!;
+        boxes[v] = p.flat
+          ? { id: v, kind: 'card', x: gx + q.d * colPitch, y: gy + q.r * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true }
+          : { id: v, kind: 'card', x: gx + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
       }
-      width = Math.max(width, GEOM.pad + (Math.max(...sx.values()) - origin) * slot + CIRCLE + GEOM.pad);
-      totalH = Math.max(totalH, gx0 + depth * rowTall + CIRCLE + GEOM.belowH / 2);
-      gx0 = totalH + 10;   // a second adjacency list draws below the first
-      graphLinks.push(...graphLinksFor(vids, edges, count, (id) => ord.get(id) ?? 0, boxes));
-    }
+      // The caption is drawn from the group's left edge and is usually wider than the vertices under it, so it is what
+      // the canvas has to be wide enough for: at 12px monospace a character is about 7.2px, and a cut caption reads as
+      // a broken picture.
+      const capLabel = `${(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
+      const capW = `${capLabel}: graph, ${p.vids.length} vertices`.length * 7.2 + 8;
+      width = Math.max(width, gx + Math.max(widths[i], capW) + GEOM.pad);
+      const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
+      if (p.spec.weights) {                                  // (to, weight) rows: the weight rides on the arrow
+        const wm = new Map<string, number>();
+        p.spec.weights.forEach((ws, r) => ws.forEach((w, k) => { const t = `${p.spec.outer}#${p.spec.rows[r][k]}`; wm.set([`${p.spec.outer}#${r + p.spec.base}`, t].sort().join('|'), w); }));
+        for (const l of gl) { const w = wm.get([l.from, l.to].sort().join('|')); if (w !== undefined && !l.label) l.label = String(w); }
+      }
+      graphLinks.push(...gl);
+      if (sideBySide) gx += widths[i] + 24; else gy += heights[i] + 10;   // a second adjacency list draws beside the first, or below it
+    });
   } else state.gaOrigin = undefined;
   const links: Link[] = [];
   const atOf = (v: Value) => (v.kind === 'ref' && v.cell !== undefined && boxes[v.id]?.kind === 'array' && !boxes[v.id].matrix ? { at: cellTop(boxes[v.id], v.cell) } : {});

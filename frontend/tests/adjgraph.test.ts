@@ -9,7 +9,7 @@ import type { Trace, TraceEvent } from '../src/types';
 const load = (n: string): Trace => parseTrace(readFileSync(new URL(`./fixtures/m6/${n}.m6.json`, import.meta.url), 'utf8'));
 
 // A minimal one-frame event with a hand-built heap, for the rejection corpus.
-const scalar = (value: number | string | boolean, type?: string) => ({ kind: 'scalar' as const, type: type ?? typeof value === 'number' ? 'int' : typeof value === 'boolean' ? 'bool' : 'str', value });
+const scalar = (value: number | string | boolean | null, type?: string) => ({ kind: 'scalar' as const, type: type ?? typeof value === 'number' ? 'int' : typeof value === 'boolean' ? 'bool' : 'str', value });
 const listOf = (items: ReturnType<typeof scalar>[], type = 'list') => ({ type, items, length: items.length });
 const eventWith = (heap: TraceEvent['heap'], locals: Record<string, { kind: 'ref'; id: string }> = {}): TraceEvent =>
   ({ step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap, stdout: '', stderr: '', truncated: [] });
@@ -166,5 +166,148 @@ describe('trace-level consistency and stability', () => {
     console.log(`adjacency perf: ${t.events.length} events, detection ${detectMs.toFixed(1)} ms total (${(detectMs / t.events.length).toFixed(3)} ms/event), scenes ${buildMs.toFixed(0)} ms`);
     expect(detectMs / t.events.length).toBeLessThan(1);   // budget: under 1 ms per event
     expect(buildMs).toBeLessThan(5000);
+  });
+});
+
+// A dict of lists is the same graph as a list of lists, held as a mapping: Python {0: [1, 2], 1: [3]} records as entries.
+const dictEvent = (rows: number[][], opts: { keys?: number[]; nonIntValue?: number } = {}) => {
+  const heap: TraceEvent['heap'] = {};
+  const keys = opts.keys ?? rows.map((_, i) => i);
+  const entries: [ReturnType<typeof scalar>, { kind: 'ref'; id: string }][] = rows.map((r, i) => {
+    const id = `d${i}`;
+    heap[id] = listOf(r.map((v) => scalar(v)) as ReturnType<typeof scalar>[], 'list');
+    return [scalar(keys[i]), { kind: 'ref' as const, id }];
+  });
+  if (opts.nonIntValue !== undefined) { heap['d0'] = listOf([scalar('x')] as ReturnType<typeof scalar>[], 'list'); }
+  heap['graph'] = { type: 'dict', entries, length: entries.length };
+  return eventWith(heap, { graph: { kind: 'ref', id: 'graph' } });
+};
+
+describe('a dict of lists is an adjacency list too', () => {
+  it('draws a BFS over {0: [1, 2], 1: [3], 2: [3], 3: []} as a graph', () => {
+    const e = dictEvent([[1, 2], [3], [3], []]);
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.base).toBe(0);
+    expect(s.n).toBe(4);
+    expect(s.rows).toEqual([[1, 2], [3], [3], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const edges = scene.links.filter((l) => l.from.startsWith(`${s.outer}#`) && l.to.startsWith(`${s.outer}#`));
+    expect(edges).toHaveLength(4);
+  });
+  it('takes the 1-based base from the keys when they start at 1', () => {
+    const e = dictEvent([[2], [3], []], { keys: [1, 2, 3] });
+    const s = adjacencySpec(e)[0];
+    expect(s.base).toBe(1);
+    expect(s.n).toBe(3);
+    expect(s.rows).toEqual([[2], [3], []]);
+  });
+  it('rejects keys that are not the consecutive vertex set, and non-integer values', () => {
+    expect(adjacencySpec(dictEvent([[1], [0]], { keys: [0, 2] }))).toHaveLength(0);
+    expect(adjacencySpec(dictEvent([[1], [0]], { nonIntValue: 1 }))).toHaveLength(0);
+  });
+});
+
+// The C++ shape: an array of chain heads, each chain a run of { to, next } records. `Edge* adj[4]` with `struct Edge { int to; Edge* next; }`.
+const edgeChainEvent = (chains: (number[] | null)[]) => {
+  const heap: TraceEvent['heap'] = {};
+  const heads = chains.map((vals, i) => {
+    if (!vals) return { kind: 'scalar' as const, type: 'Edge*', value: null };
+    let next: { kind: 'ref'; id: string } | ReturnType<typeof scalar> = scalar(null, 'Edge*');
+    for (let j = vals.length - 1; j >= 0; j--) {
+      const id = `e${i}_${j}`;
+      heap[id] = { type: 'Edge', fields: { to: scalar(vals[j]), next } };
+      next = { kind: 'ref' as const, id };
+    }
+    return next as { kind: 'ref'; id: string };
+  });
+  heap['adj'] = { type: 'array', element_type: 'Edge *', items: heads as TraceEvent['heap'][string]['items'], length: heads.length };
+  return eventWith(heap, { adj: { kind: 'ref', id: 'adj' } });
+};
+
+describe('an array of Edge chains is an adjacency list too', () => {
+  it('draws Edge* adj[] with to/next chains as vertices and edges', () => {
+    const e = edgeChainEvent([[1, 2], [3], [3], null]);
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.base).toBe(0);
+    expect(s.n).toBe(4);
+    expect(s.rows).toEqual([[1, 2], [3], [3], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const edges = scene.links.filter((l) => l.from.startsWith(`${s.outer}#`) && l.to.startsWith(`${s.outer}#`));
+    expect(edges).toHaveLength(4);
+  });
+  it('refuses a chain that loops or is shared', () => {
+    const e = edgeChainEvent([[1], [0]]);
+    // make the second chain point back at the first head: a cycle, which must fall back to the boxes
+    (e.heap['e1_0'].fields as Record<string, unknown>)['next'] = { kind: 'ref', id: 'e0_0' };
+    expect(adjacencySpec(e)).toHaveLength(0);
+  });
+});
+
+describe('weighted adjacency: (to, weight) rows', () => {
+  it('detects a dict of (to, weight) tuples and puts the weight on the arrow', () => {
+    const heap: TraceEvent['heap'] = {};
+    // graph = {0: [(1, 4), (2, 1)], 1: [(3, 1)], 2: [(3, 5)], 3: []}
+    const pairs = (i: number, vals: [number, number][]) => {
+      const id = `l${i}`;
+      heap[id] = { type: 'list', items: vals.map(([t, w], j) => { const pid = `p${i}_${j}`; heap[pid] = { type: 'tuple', items: [scalar(t), scalar(w)] as TraceEvent['heap'][string]['items'], length: 2 }; return { kind: 'ref' as const, id: pid }; }), length: vals.length };
+      return id;
+    };
+    const entries = [[[1, 4], [2, 1]], [[3, 1]], [[3, 5]], []].map((v, i) => [scalar(i), { kind: 'ref' as const, id: pairs(i, v as [number, number][]) }]);
+    heap['graph'] = { type: 'dict', entries: entries as TraceEvent['heap'][string]['entries'], length: entries.length };
+    const e = eventWith(heap, { graph: { kind: 'ref', id: 'graph' } });
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.rows).toEqual([[1, 2], [3], [3], []]);
+    expect(s.weights).toEqual([[4, 1], [1], [5], []]);
+    const scene = buildScene(e, newLayoutState());
+    const labels = scene.links.filter((l) => l.label).map((l) => l.label).sort();
+    expect(labels).toEqual(['1', '1', '4', '5']);
+  });
+  it('still refuses a row that mixes plain ints with pairs', () => {
+    const heap: TraceEvent['heap'] = {};
+    heap['a0'] = { type: 'list', items: [scalar(1)] as TraceEvent['heap'][string]['items'], length: 1 };
+    heap['p'] = { type: 'tuple', items: [scalar(2), scalar(9)] as TraceEvent['heap'][string]['items'], length: 2 };
+    heap['a1'] = { type: 'list', items: [{ kind: 'ref', id: 'p' }] as TraceEvent['heap'][string]['items'], length: 1 };
+    heap['adj'] = { type: 'list', items: [{ kind: 'ref', id: 'a0' }, { kind: 'ref', id: 'a1' }] as TraceEvent['heap'][string]['items'], length: 2 };
+    const e = eventWith(heap, { adj: { kind: 'ref', id: 'adj' } });
+    expect(adjacencySpec(e)).toHaveLength(0);
+  });
+});
+
+describe('a plain edge list is a graph too', () => {
+  const edgeList = (rows: number[][]) => {
+    const heap: TraceEvent['heap'] = {};
+    const items = rows.map((v, i) => { const id = `t${i}`; heap[id] = { type: 'tuple', items: v.map((x) => scalar(x)) as TraceEvent['heap'][string]['items'], length: v.length }; return { kind: 'ref' as const, id }; });
+    heap['edges'] = { type: 'list', items: items as TraceEvent['heap'][string]['items'], length: items.length };
+    return eventWith(heap, { edges: { kind: 'ref', id: 'edges' } });
+  };
+  it('draws Kruskal\'s [(1, 0, 1), (2, 0, 2), (3, 1, 3), (4, 2, 3)] as a weighted graph', () => {
+    const e = edgeList([[1, 0, 1], [2, 0, 2], [3, 1, 3], [4, 2, 3]]);
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.n).toBe(4);
+    expect(s.base).toBe(0);
+    expect(s.rows[0].sort()).toEqual([1, 2]);
+    expect(s.weights?.[0].sort()).toEqual([1, 2]);
+    const scene = buildScene(e, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const labels = scene.links.filter((l) => l.label).map((l) => Number(l.label)).sort();
+    expect(labels).toEqual([1, 2, 3, 4]);
+  });
+  it('draws an unweighted [(0, 1), (1, 2), (0, 2)] as a triangle', () => {
+    const s = adjacencySpec(edgeList([[0, 1], [1, 2], [0, 2]]))[0];
+    expect(s.n).toBe(3);
+    expect(s.rows.map((r) => r.length)).toEqual([2, 2, 2]);
+  });
+  it('refuses a list of points whose indexes leave a gap', () => {
+    expect(adjacencySpec(edgeList([[1, 2], [3, 4]]))).toHaveLength(0);
   });
 });
