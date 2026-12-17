@@ -91,7 +91,13 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
   const totalW = scene.width + offX, totalH = Math.max(scene.height + offY, withVars ? frameLayout.height + 10 : 0);
   const userZoom = useRef(false);   // once the reader sets a zoom, the panel stops fitting scenes for them
   const applyZ = (z: number) => setZoom(Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100)));
-  const setZ = (z: number) => { userZoom.current = true; applyZ(z); };
+  // With a graph on the canvas, a zoom change brings the graph back into view: at 100% the drawing grew to the left and
+  // the frames column ended up over its first vertex, because the scroll was left where the smaller zoom had put it.
+  const goToGraph = (z: number) => {
+    const el = box.current; if (!el || !graphBox) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => el.scrollTo({ left: Math.max(0, (graphBox.x0 + offX - 8) * z - 8), top: Math.max(0, (graphBox.y0 + offY - 40) * z - 8) })));
+  };
+  const setZ = (z: number) => { userZoom.current = true; const q = Math.min(2.5, Math.max(0.2, Math.round(z * 100) / 100)); applyZ(q); goToGraph(q); };
   const pan = (dx: number, dy: number) => box.current?.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
   // With a graph on the canvas the graph is what Fit all fits: fitting the whole scene to a tall memory view shrank the
   // graph to about 20% and made it unreadable, which defeats switching the structure view on in the first place.
