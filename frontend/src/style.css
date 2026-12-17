@@ -240,7 +240,10 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .tab { border-radius:999px; padding:2px 12px; font-size:.8rem; min-height:30px; background:transparent; }
 .tab.on { background:var(--raised); color:var(--ink); border-color:color-mix(in srgb, var(--ink) 40%, var(--line)); font-weight:600; }
 .tab .badge { margin-left:6px; background:var(--danger-fill); color:#fff; border-radius:999px; padding:0 7px; font-size:11px; }
-.tabs-panel [role=tabpanel] { flex:1 1 auto; min-height:0; overflow:auto; }
+/* The scroll box is a containing block of its own. A visually hidden label inside it (the "Closest" cell in the class
+   table) is position:absolute; without this it escapes the clip, its static position at the bottom of the content
+   stretches the page 1,500px past the footer, and that is the empty white space under the page. */
+.tabs-panel [role=tabpanel] { flex:1 1 auto; min-height:0; overflow:auto; position:relative; }
 .tabs-panel [role=tabpanel] .panel { border:0; padding:4px; background:none; }
 .edit-toggle { margin-left:auto; }
 @media(min-width:900px) and (min-height:600px) {
@@ -339,9 +342,11 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 .run-panel.collapsed .edit-toggle { margin-left:0; order:5; }
 .run-panel.collapsed .run-actions .primary { order:4; }
 
-/* Details panel grows downward: the diagram keeps its height, the tab strip stays on screen, the contents extend below and the page scrolls to reach them */
+/* Details panel grows downward: the diagram keeps its height, the tab strip stays on screen, the contents extend below and the page scrolls to reach them.
+   --details-shown is the space the panel is allowed to take in the layout. It takes none: the page reserves the panel's whole height below the grid, so the
+   footer always starts clear of the panel instead of 50px inside it (the panel hangs 278px below the grid, more than the 228px this used to reserve). */
 @media(min-width:900px) and (min-height:600px) {
-  .replay-root { --details-h:340px; --details-shown:120px; margin-bottom:calc(var(--details-h) - var(--details-shown) + 8px); }
+  .replay-root { --details-h:340px; --details-shown:0px; margin-bottom:calc(var(--details-h) - var(--details-shown) + 8px); }
   .replay-root:has(.col-right.closed) { margin-bottom:0; }
   /* The negative margin above is deliberate: the details panel overlaps the space it would have taken. But it also put
      the panel's own controls under the page footer, which then took the click (predict.spec: the Show the step button).
@@ -619,6 +624,23 @@ main:not([data-loaded]) .subtitle { font-size:16px; max-width:640px; line-height
 .growth-chart .fit { fill:none; stroke:var(--muted); stroke-width:2; stroke-dasharray:5 5; }
 .growth-chart .series { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
 .growth-chart circle { fill:var(--accent); stroke:var(--panel); stroke-width:2; }
+/* The cost chart (ClassGraph) draws the same way as the growth chart above, under its own names: without these rules the
+   fitted curve is a filled black shape, the grid is invisible, and the axis text is black at the browser's own size. */
+.class-graph { margin:8px 0; }
+.class-graph svg { display:block; width:100%; max-width:480px; height:auto; }
+.class-graph .grid { stroke:var(--panel-line); stroke-width:1; }
+.class-graph .tick { font:11px var(--mono); fill:var(--muted); }
+.class-graph .curve { fill:none; stroke:var(--muted); stroke-width:2; stroke-dasharray:5 5; }
+.class-graph .series { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
+.class-graph circle { fill:var(--accent); stroke:var(--panel); stroke-width:2; }
+.class-graph circle.own { fill:var(--panel); stroke:var(--signal-ink); stroke-width:3; }
+/* The key under the chart: one item per mark, with a gap between the items, so "measured at 24 sizes" and the curve's
+   name never run together into "24 sizesconstant". */
+.class-key { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; margin:0 0 6px; font-size:12px; color:var(--muted); }
+.class-key-item { display:inline-flex; align-items:center; gap:6px; }
+.class-key-dot { width:8px; height:8px; border-radius:50%; background:var(--accent); }
+.class-key-ring { width:10px; height:10px; border-radius:50%; border:2px solid var(--signal-ink); }
+.class-key-curve { width:14px; height:0; border-top:2px dashed var(--muted); }
 .growth-table-wrap { max-height:220px; overflow:auto; }
 /* Every main class tried, under the chart: the closest row carries the verdict, the rest says what was ruled out. */
 .growth-classes { margin:6px 0 10px; max-width:620px; font-size:12px; }
