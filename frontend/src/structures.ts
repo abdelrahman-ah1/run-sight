@@ -184,18 +184,22 @@ export const arrayOmitted = (n: HeapNode) => {
 };
 
 
-// ---- Adjacency-list graphs (index-based) -----------------------------------------------------------------------------
+// ---- Adjacency-list graphs (index-based, or keyed by labels) -----------------------------------------------------------
 // An array whose items are all arrays of ints, every int a valid index into the outer array, is a graph: circles labelled
-// by index, arrows from the inner lists. The outer array and its inner lists leave the diagram (they stay in the Heap panel).
+// by index, arrows from the inner lists. A dict keyed by labels whose values are lists of (label, weight) pairs is the same
+// graph with its vertex names kept (see stringKeyedAdj): circles labelled A, B, C. The outer array and its inner lists leave the diagram (they stay in the Heap panel).
 // Strict rules, plain list view on ANY doubt: a uniform numeric rectangle is a matrix, not a graph; a row shared with another
 // variable or cut off by the recording limits disqualifies the whole candidate. 1-based only when 0 appears nowhere and the
 // largest value equals n exactly. Caps keep huge graphs in the list view. No tracer or trace-format change: list[list[int]]
 // and vector<vector<int>> already record as arrays of arrays.
 const INT_TYPE = /^(int|unsigned|unsigned int|long|long long|unsigned long|unsigned long long|short|unsigned short|size_t|u?int(8|16|32|64)(_t)?)$/;
 export const isIntScalar = (v: Value) => v.kind === 'scalar' && typeof v.value === 'number' && Number.isInteger(v.value) && INT_TYPE.test(v.type);
+// A string scalar: Python's str, or any captured scalar whose value is a string. A dict keyed by labels ("A", "B", ...) names
+// its own vertices, so the labels ride through to the circles instead of an index.
+export const isStrScalar = (v: Value) => v.kind === 'scalar' && typeof v.value === 'string';
 export const ADJ_LIMITS = { vertices: 60, edges: 300 };
-export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight)
-export interface AdjGroup { outer: string; label: string; vertices: string[] }   // label: variable names + recorded type, for the group caption
+export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][]; labels?: string[] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight); labels: the vertex label per row when the keys name the vertices (string-keyed dict)
+export interface AdjGroup { outer: string; label: string; vertices: string[]; base?: 0 | 1; labels?: string[] }   // label: variable names + recorded type, for the group caption
 
 // A row cell that is (to, weight): a pair of ints, as Python's (1, 4) tuple or C++'s std::pair, recorded as a 2-item
 // sequence or a 2-field record. Dijkstra and every weighted adjacency list records this way, and the plain int rule used to
@@ -212,6 +216,71 @@ function weightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: number[]; w: 
     w.push((pair[1] as unknown as { value: number }).value);
   }
   return { to: out, w };
+}
+
+// A row of a string-keyed adjacency list: a list of (label, weight) pairs, recorded as a 2-item tuple (Python) or a 2-field
+// record (C++ std::pair). The label is a string scalar, the weight an int scalar, exactly like weightedRow above.
+function stringWeightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: string[]; w: number[] } | null {
+  const out: string[] = [], w: number[] = [];
+  for (const it of a.items ?? []) {
+    if (it.kind !== 'ref') return null;
+    const t = heap[it.id];
+    if (!t) return null;
+    const pair = t.items && t.items.length === 2 ? t.items : t.fields ? [t.fields['first'] ?? t.fields['0'], t.fields['second'] ?? t.fields['1']] : null;
+    if (!pair || !pair[0] || !pair[1] || !isStrScalar(pair[0]) || !isIntScalar(pair[1])) return null;
+    out.push((pair[0] as unknown as { value: string }).value);
+    w.push((pair[1] as unknown as { value: number }).value);
+  }
+  return { to: out, w };
+}
+
+// A dict keyed by labels whose values are neighbour lists: {"A": [("B", 4), ("C", 2)], "B": [], ...}. The keys name the
+// vertices, so insertion order gives each one an index and the label is carried through to its circle. Every guard the
+// integer form has is kept: rows referenced exactly once, no cut-off row, the uniform-rectangle rejection, the caps, and
+// every target must be one of the keys (a label that is only a target has no row to read its edges from, so the whole
+// candidate is refused rather than drawn with a vertex that is not in the dict). Anything unexpected refuses, as above.
+function stringKeyedAdj(heap: TraceEvent['heap'], n: HeapNode, id: string, refs: Map<string, number>): AdjSpec | null {
+  const labels = n.entries!.map(([k]) => (k as { value: string }).value);
+  const index = new Map<string, number>();
+  labels.forEach((l, i) => { if (!index.has(l)) index.set(l, i); });
+  if (index.size !== labels.length) return null;                                    // the same label twice: no vertex set to read
+  const lists: string[] = [];
+  for (const [, v] of n.entries!) {
+    if (v.kind !== 'ref' || v.id === id || (refs.get(v.id) ?? 0) !== 1) return null;
+    lists.push(v.id);
+  }
+  if (new Set(lists).size !== lists.length) return null;                            // the same row twice: aliasing we will not hide
+  const inners = lists.map((l) => heap[l]);
+  if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) return null;
+  const lens = inners.map((a) => a.items!.length);
+  if (lens.every((l) => l === lens[0]) && lens[0] > 1) return null;                 // uniform rectangle: a matrix, not a graph
+  const weighted = inners.map((a) => stringWeightedRow(heap, a));
+  const allWeighted = weighted.every((w) => w !== null);
+  const plain = allWeighted ? null : inners.map((a) => (a.items!.every(isStrScalar) ? a.items!.map((v) => (v as unknown as { value: string }).value) : null));
+  if (!allWeighted && plain!.some((r) => r === null)) return null;                  // rows of labels, or of (label, weight) pairs
+  const to = allWeighted ? weighted.map((w) => w!.to) : (plain as string[][]);
+  const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
+  if (to.reduce((k, r) => k + r.length, 0) > ADJ_LIMITS.edges) return null;
+  const rows: number[][] = [];
+  for (const r of to) {
+    const idx: number[] = [];
+    for (const t of r) { const i = index.get(t); if (i === undefined) return null; idx.push(i); }   // a target that is not a key: refused
+    rows.push(idx);
+  }
+  return { outer: id, base: 0, n: index.size, lists, rows, weights: wts, labels };
+}
+
+// The names of the variables that point at a structure, without repeating one. A frame-qualified name (`dijkstra:graph`)
+// is dropped when the plain name (`graph`) is in the list too: the prefix adds nothing, and the caption used to read
+// "graph, dijkstra:graph (dict): graph, 6 vertices" with the name in it twice. First-seen order is kept.
+export function adjNames(names: string[]): string[] {
+  const out: string[] = [];
+  for (const n of names) {
+    const bare = n.slice(n.lastIndexOf(':') + 1);
+    if (out.includes(n) || (bare !== n && names.includes(bare))) continue;
+    out.push(n);
+  }
+  return out;
 }
 
 export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): AdjSpec[] {
@@ -258,6 +327,9 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
   for (const id of Object.keys(heap)) {
     const n = heap[id];
     if (!n.entries || n.entries.length < 2 || n.entries.length > ADJ_LIMITS.vertices) continue;
+    // Keys that are labels name the vertices themselves, and the integer rules below are not what they need. A key set
+    // that mixes ints and strings matches neither path and is refused, as it was before.
+    if (n.entries.every(([k]) => isStrScalar(k))) { const s = stringKeyedAdj(heap, n, id, refs); if (s) out.push(s); continue; }
     const keys = n.entries.map(([k]) => (isIntScalar(k) ? (k as { value: number }).value : NaN));
     if (keys.some((k) => Number.isNaN(k))) continue;
     const sorted = [...keys].sort((a, b) => a - b);
@@ -887,7 +959,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
       // The caption is drawn from the group's left edge and is usually wider than the vertices under it, so it is what
       // the canvas has to be wide enough for: at 12px monospace a character is about 7.2px, and a cut caption reads as
       // a broken picture.
-      const capLabel = `${(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
+      const capLabel = `${adjNames(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
       const capW = `${capLabel}: graph, ${p.vids.length} vertices`.length * 7.2 + 8;
       width = Math.max(width, gx + Math.max(widths[i], capW) + GEOM.pad);
       const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
@@ -935,8 +1007,8 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   if (!extra && routed.needs.size) return buildScene(event, state, routed.needs);   // lay out again with room for the channels
   width = Math.max(width, routed.maxX);
   const undrawn: { id: string; type: string }[] = []; // every captured object now has a box
-  const adjGroups: AdjGroup[] = adjSpecs.map((a) => ({ outer: a.outer, label: `${(adjNameOf.get(a.outer) ?? []).join(', ') || a.outer} (${heap[a.outer].type})`,
-    vertices: a.lists.map((_, i) => `${a.outer}#${i + a.base}`) }));
+  const adjGroups: AdjGroup[] = adjSpecs.map((a) => ({ outer: a.outer, label: `${adjNames(adjNameOf.get(a.outer) ?? []).join(', ') || a.outer} (${heap[a.outer].type})`,
+    vertices: a.lists.map((_, i) => `${a.outer}#${i + a.base}`), base: a.base, labels: a.labels }));
   // Tall enough for the arrows as well as the boxes: a curve that runs under a row used to be drawn outside the SVG and clipped.
   return { lanes, boxes, links: graphLinks.length ? [...links, ...graphLinks] : links, tags, values, nulls, cards: [...cardIds, ...gs.vertices], graph: gs,
     adjGroups, ambiguous, undrawn, width, height: Math.max(totalH + 40, routed.maxY + 24) };   // room for same-row arrows that drop under the row
