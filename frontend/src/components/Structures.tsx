@@ -264,12 +264,16 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
       })}
     </g>;
   };
-  // An adjacency-list graph vertex: a circle labelled by its index. Its arrows come from the inner lists (scene.links,
-  // paths already laid out). Not a heap object, so no id tag; the title keeps it inspectable.
+  // An adjacency-list graph vertex: a circle labelled by its index, or by the dict key that named it. Its arrows come from
+  // the inner lists (scene.links, paths already laid out). Not a heap object, so no id tag; the title keeps it inspectable.
+  const vertexLabel = (id: string, g: NonNullable<Scene['adjGroups']>[number]) => {
+    const n = Number(id.slice(id.indexOf('#') + 1));
+    return g.labels ? (g.labels[n - (g.base ?? 0)] ?? String(n)) : id.slice(id.indexOf('#') + 1);
+  };
   const renderAdjVertex = (id: string, g: NonNullable<Scene['adjGroups']>[number]) => {
     const b = scene.boxes[id]; if (!b) return null;
-    const m = mark(id), label = id.slice(id.indexOf('#') + 1);
-    const out = linksFrom(id).filter((l) => l.to !== id).map((l) => l.to.slice(l.to.indexOf('#') + 1)), self = linksFrom(id).some((l) => l.to === id);
+    const m = mark(id), label = vertexLabel(id, g);
+    const out = linksFrom(id).filter((l) => l.to !== id).map((l) => vertexLabel(l.to, g)), self = linksFrom(id).some((l) => l.to === id);
     return <g key={id} className="vnode vertex adjv" data-testid={`box-${id}`} data-x={b.x} data-y={b.y} style={{ transform: `translate(${b.x}px, ${b.y}px)` }}>
       <title>{`vertex ${label} of ${g.label}: ${out.length ? `edges to ${out.join(', ')}` : 'no edges'}${self ? ' (and itself)' : ''}; adjacency list ${g.outer}`}</title>
       <g key={m ? `${m}${event.step}` : 's'} className={m}>
