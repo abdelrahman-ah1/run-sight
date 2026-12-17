@@ -8,3 +8,7 @@ __pycache__/
 # The server's own settings, with the tunnel token in it (deploy/README.md). deploy/app.env.example is the committed
 # template and stays tracked.
 deploy/app.env
+# Installed packages and Playwright's report: build output, never part of the repository. frontend/.gitignore names
+# both of them too, for anyone working inside frontend/.
+frontend/node_modules/
+frontend/playwright-report/
