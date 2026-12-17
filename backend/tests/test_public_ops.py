@@ -76,6 +76,11 @@ class PublicOps(unittest.TestCase):
         # No Turnstile on this server, so its host is absent. Other outside hosts are allowed by design: Clarity,
         # Tag Manager and Cloudflare's own Web Analytics beacon.
         self.assertNotIn("challenges.cloudflare.com", csp)
+        # Every inline script on the home page has to be named by hash, or it does nothing: the two analytics loaders
+        # and the intro's line that reads the stored theme before the page paints.
+        for script in re.findall(r"<script>(.*?)</script>", s.get("/")[2].decode(), re.S):
+            digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+            self.assertIn(f"'sha256-{digest}'", csp)
         self.assertEqual(headers["strict-transport-security"], "max-age=15552000")
         self.assertEqual(headers["cross-origin-opener-policy"], "same-origin")
         self.assertIn("; Secure", s.request("/api/trace", {"source": "x = 1\n", "timeout": 5})[1]["set-cookie"])
