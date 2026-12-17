@@ -341,7 +341,11 @@ footer a { color:var(--accent); font-weight:600; text-decoration:underline; text
 @media(min-width:900px) and (min-height:600px) {
   .replay-root { --details-h:340px; --details-shown:120px; margin-bottom:calc(var(--details-h) - var(--details-shown) + 8px); }
   .replay-root:has(.col-right.closed) { margin-bottom:0; }
-  .col-right:not(.closed) .tabs-panel { flex:none; height:var(--details-h); margin-bottom:calc(var(--details-shown) - var(--details-h)); }
+  /* The negative margin above is deliberate: the details panel overlaps the space it would have taken. But it also put
+     the panel's own controls under the page footer, which then took the click (predict.spec: the Show the step button).
+     Painting the panel above the footer keeps its controls clickable without changing any height. */
+  .col-right:not(.closed) .tabs-panel { flex:none; height:var(--details-h); margin-bottom:calc(var(--details-shown) - var(--details-h));
+    position:relative; z-index:1; }
 }
 
 /* Compartment records: pointer names and strips */
