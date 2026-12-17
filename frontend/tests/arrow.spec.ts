@@ -89,9 +89,11 @@ for (const [w, h, theme] of [[1366, 768, 'dark'], [1920, 1080, 'light']] as cons
     await page.getByTestId('details-toggle').click();                                // Hide details
     await expect(page.getByRole('tabpanel')).toHaveCount(0);
     await settle(page); await fits('closed');
-    const closed = await box('.structures');                                          // the diagram takes the freed space:
+    const closed = await box('.structures');                                          // the diagram keeps the size it was given:
     if (wide) expect(closed.width).toBeGreaterThan(open.width + 20);                 // the details column, beside it
-    else expect(closed.height).toBeGreaterThan(open.height + 20);                     // the details panel, under it
+    // Under the diagram the panel used to grow into the space the details panel freed. It no longer does: the diagram has a
+    // height of its own and holds it when other panels expand or collapse, which is what panel.spec.ts asserts directly.
+    else expect(Math.abs(closed.height - open.height)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: `${SHOTS}/final-${w}-${theme}-closed.png` });
     await page.getByRole('tab', { name: 'Call stack' }).click();                    // reopen with no scrolling needed
     await expect(page.locator('.frame').first()).toBeVisible();
