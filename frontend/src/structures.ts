@@ -836,9 +836,11 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   // positions remembered by synthetic vertex id (outer#label), so a vertex keeps its place across steps.
   const CIRCLE = 56;
   if (adjSpecs.length) {
-    const y0 = (occupied.length || flatIds.length || treeIds.length || gs.vertices.length ? totalH + 10 : 0) + GEOM.tagH;
-    let gx0 = y0;
-    for (const spec of adjSpecs) {
+    // The graph is drawn at the top: in Structure view it is the drawing the reader came for, and the memory view follows
+    // under it. So the graph is laid out first, everything already placed (the value band, the lanes, the cards, the trees)
+    // moves down by its height, and only then are the vertices given their places. The band shift is the same move the
+    // card band above a pointer array already makes.
+    const plans = adjSpecs.map((spec) => {
       const vids = spec.lists.map((_, i) => `${spec.outer}#${i + spec.base}`), vset = new Set(vids), ord = new Map(vids.map((v, i) => [v, i]));
       const edges = new Map<string, string[]>(), count = new Map<string, number>();
       spec.rows.forEach((cols, r) => {
@@ -849,23 +851,32 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
       const fresh = layeredLayout({ ids: vids, out: edges });
       const sx = stabilize(fresh, state.gx), lo = Math.min(...sx.values());
       let origin = state.gaOrigin ?? lo; if (lo < origin || lo - origin > 2) origin = lo; state.gaOrigin = origin;
-      const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY;
-      let depth = 0;
-      for (const v of vids) {
-        const q = fresh.get(v)!; depth = Math.max(depth, q.d);
-        boxes[v] = { id: v, kind: 'card', x: GEOM.pad + (sx.get(v)! - origin) * slot, y: gx0 + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
+      const pos = new Map(vids.map((v) => [v, { x: sx.get(v)!, d: fresh.get(v)!.d }]));
+      const depth = Math.max(0, ...vids.map((v) => fresh.get(v)!.d));
+      return { spec, vids, ord, edges, count, pos, origin, depth };
+    });
+    const slot = CIRCLE + VERTEX.gapX, rowTall = CIRCLE + VERTEX.gapY;
+    const heights = plans.map((p) => p.depth * rowTall + CIRCLE + GEOM.belowH / 2);
+    const graphH = heights.reduce((a, b) => a + b, 0) + 10 * Math.max(0, plans.length - 1);
+    for (const b of Object.values(boxes)) b.y += graphH + 10;
+    for (const v of values) v.y += graphH + 10;
+    totalH += graphH + 10;
+    let gy = GEOM.tagH;
+    plans.forEach((p, i) => {
+      for (const v of p.vids) {
+        const q = p.pos.get(v)!;
+        boxes[v] = { id: v, kind: 'card', x: GEOM.pad + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
       }
-      width = Math.max(width, GEOM.pad + (Math.max(...sx.values()) - origin) * slot + CIRCLE + GEOM.pad);
-      totalH = Math.max(totalH, gx0 + depth * rowTall + CIRCLE + GEOM.belowH / 2);
-      gx0 = totalH + 10;   // a second adjacency list draws below the first
-      const gl = graphLinksFor(vids, edges, count, (id) => ord.get(id) ?? 0, boxes);
-      if (spec.weights) {                                    // (to, weight) rows: the weight rides on the arrow
+      width = Math.max(width, GEOM.pad + (Math.max(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot + CIRCLE + GEOM.pad);
+      const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
+      if (p.spec.weights) {                                  // (to, weight) rows: the weight rides on the arrow
         const wm = new Map<string, number>();
-        spec.weights.forEach((ws, r) => ws.forEach((w, k) => { const t = `${spec.outer}#${spec.rows[r][k]}`; wm.set([`${spec.outer}#${r + spec.base}`, t].sort().join('|'), w); }));
+        p.spec.weights.forEach((ws, r) => ws.forEach((w, k) => { const t = `${p.spec.outer}#${p.spec.rows[r][k]}`; wm.set([`${p.spec.outer}#${r + p.spec.base}`, t].sort().join('|'), w); }));
         for (const l of gl) { const w = wm.get([l.from, l.to].sort().join('|')); if (w !== undefined && !l.label) l.label = String(w); }
       }
       graphLinks.push(...gl);
-    }
+      gy += heights[i] + 10;   // a second adjacency list draws below the first
+    });
   } else state.gaOrigin = undefined;
   const links: Link[] = [];
   const atOf = (v: Value) => (v.kind === 'ref' && v.cell !== undefined && boxes[v.id]?.kind === 'array' && !boxes[v.id].matrix ? { at: cellTop(boxes[v.id], v.cell) } : {});
