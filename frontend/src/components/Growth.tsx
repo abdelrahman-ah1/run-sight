@@ -195,13 +195,20 @@ function Verdict({ growth, word, sizes }: { growth: NonNullable<ReturnType<typeo
   const span = `from ${sizes.length} sizes (n = ${Math.min(...sizes)} to ${Math.max(...sizes)})`;
   if (!growth.enough) return <p className="growth-verdict" data-testid="growth-verdict">Not enough sizes ran to estimate a curve (at least 4 are needed).</p>;
   const exp = growth.exponent !== undefined ? `about n^${growth.exponent.toFixed(2)}` : '';
+  // A flat sweep fits constant, and constant is not a curve: "the lines run grow like constant" claims a growth the
+  // measurement did not find, and the doubling sentence under it would report a ratio of x1.0. It reads as its own case.
+  const steady = !growth.poor && growth.best.model === 'constant';
   return <div className="growth-verdict" data-testid="growth-verdict">
     <p className="growth-eyebrow">Estimate</p>
     {growth.poor
       ? <><p className="growth-model">No simple curve</p><p>Measured over the larger sizes, the {word} grow {exp}.</p></>
-      : <><p className="growth-model">{modelName(growth.best)}</p><p>The {word} grow like {modelName(growth.best)}{growth.close ? <> (or {modelName(growth.close)}: the sizes run cannot tell them apart)</> : null}.</p></>}
+      : steady
+        ? <><p className="growth-model">constant</p><p>The {word} do not grow with n: every size measured ran the same count.</p></>
+        : <><p className="growth-model">{modelName(growth.best)}</p><p>The {word} grow like {modelName(growth.best)}{growth.close ? <> (or {modelName(growth.close)}: the sizes run cannot tell them apart)</> : null}.</p></>}
     <p className="growth-detail">
-      {!growth.poor && growth.best.model === 'exponential'
+      {steady
+        ? `A flat count is not a curve, so there is no ratio to quote: doubling n changed the ${word} by nothing. `
+        : !growth.poor && growth.best.model === 'exponential'
         ? `Each +1 to n multiplies the ${word} by about ×${growth.best.base!.toFixed(2)}. `
         : !growth.poor && growth.best.model === 'n!'
           ? `Each +1 to n multiplies the ${word} by the new n: ×2 at n = 2, ×3 at n = 3, and so on. `
