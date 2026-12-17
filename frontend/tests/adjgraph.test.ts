@@ -168,3 +168,83 @@ describe('trace-level consistency and stability', () => {
     expect(buildMs).toBeLessThan(5000);
   });
 });
+
+// A dict of lists is the same graph as a list of lists, held as a mapping: Python {0: [1, 2], 1: [3]} records as entries.
+const dictEvent = (rows: number[][], opts: { keys?: number[]; nonIntValue?: number } = {}) => {
+  const heap: TraceEvent['heap'] = {};
+  const keys = opts.keys ?? rows.map((_, i) => i);
+  const entries: [ReturnType<typeof scalar>, { kind: 'ref'; id: string }][] = rows.map((r, i) => {
+    const id = `d${i}`;
+    heap[id] = listOf(r.map((v) => scalar(v)) as ReturnType<typeof scalar>[], 'list');
+    return [scalar(keys[i]), { kind: 'ref' as const, id }];
+  });
+  if (opts.nonIntValue !== undefined) { heap['d0'] = listOf([scalar('x')] as ReturnType<typeof scalar>[], 'list'); }
+  heap['graph'] = { type: 'dict', entries, length: entries.length };
+  return eventWith(heap, { graph: { kind: 'ref', id: 'graph' } });
+};
+
+describe('a dict of lists is an adjacency list too', () => {
+  it('draws a BFS over {0: [1, 2], 1: [3], 2: [3], 3: []} as a graph', () => {
+    const e = dictEvent([[1, 2], [3], [3], []]);
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.base).toBe(0);
+    expect(s.n).toBe(4);
+    expect(s.rows).toEqual([[1, 2], [3], [3], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const edges = scene.links.filter((l) => l.from.startsWith(`${s.outer}#`) && l.to.startsWith(`${s.outer}#`));
+    expect(edges).toHaveLength(4);
+  });
+  it('takes the 1-based base from the keys when they start at 1', () => {
+    const e = dictEvent([[2], [3], []], { keys: [1, 2, 3] });
+    const s = adjacencySpec(e)[0];
+    expect(s.base).toBe(1);
+    expect(s.n).toBe(3);
+    expect(s.rows).toEqual([[2], [3], []]);
+  });
+  it('rejects keys that are not the consecutive vertex set, and non-integer values', () => {
+    expect(adjacencySpec(dictEvent([[1], [0]], { keys: [0, 2] }))).toHaveLength(0);
+    expect(adjacencySpec(dictEvent([[1], [0]], { nonIntValue: 1 }))).toHaveLength(0);
+  });
+});
+
+// The C++ shape: an array of chain heads, each chain a run of { to, next } records. `Edge* adj[4]` with `struct Edge { int to; Edge* next; }`.
+const edgeChainEvent = (chains: (number[] | null)[]) => {
+  const heap: TraceEvent['heap'] = {};
+  const heads = chains.map((vals, i) => {
+    if (!vals) return { kind: 'scalar' as const, type: 'Edge*', value: null };
+    let next: { kind: 'ref'; id: string } | ReturnType<typeof scalar> = scalar(null, 'Edge*');
+    for (let j = vals.length - 1; j >= 0; j--) {
+      const id = `e${i}_${j}`;
+      heap[id] = { type: 'Edge', fields: { to: scalar(vals[j]), next } };
+      next = { kind: 'ref' as const, id };
+    }
+    return next as { kind: 'ref'; id: string };
+  });
+  heap['adj'] = { type: 'array', element_type: 'Edge *', items: heads as TraceEvent['heap'][string]['items'], length: heads.length };
+  return eventWith(heap, { adj: { kind: 'ref', id: 'adj' } });
+};
+
+describe('an array of Edge chains is an adjacency list too', () => {
+  it('draws Edge* adj[] with to/next chains as vertices and edges', () => {
+    const e = edgeChainEvent([[1, 2], [3], [3], null]);
+    const specs = adjacencySpec(e);
+    expect(specs).toHaveLength(1);
+    const s = specs[0];
+    expect(s.base).toBe(0);
+    expect(s.n).toBe(4);
+    expect(s.rows).toEqual([[1, 2], [3], [3], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`${s.outer}#${i}`]?.circle).toBe(true);
+    const edges = scene.links.filter((l) => l.from.startsWith(`${s.outer}#`) && l.to.startsWith(`${s.outer}#`));
+    expect(edges).toHaveLength(4);
+  });
+  it('refuses a chain that loops or is shared', () => {
+    const e = edgeChainEvent([[1], [0]]);
+    // make the second chain point back at the first head: a cycle, which must fall back to the boxes
+    (e.heap['e1_0'].fields as Record<string, unknown>)['next'] = { kind: 'ref', id: 'e0_0' };
+    expect(adjacencySpec(e)).toHaveLength(0);
+  });
+});
