@@ -87,7 +87,8 @@ test('a write is a thicker ring with an arrow-in, and the read and the write of 
   await expect(page.locator('[data-mode="write"]')).toHaveCount(1);
   await expect(page.locator('[data-mode="write"]')).toHaveAttribute('data-exact', 'yes');
   await expect(page.locator('.access-in')).toHaveCount(1);   // the arrow-in belongs to the write only
-  await expect(page.getByTestId('lane-summaries')).toContainText(/writing cell 0/);
+  // The write goes into a cell of the grid now that a named row no longer drops the grid: [0][0] names the row and the cell.
+  await expect(page.getByTestId('lane-summaries')).toContainText(/writing (cell 0|\[0\]\[0\])/);
   await page.locator('.structures').screenshot({ path: `${SHOTS}/access-read-and-write.png` });
   // A phone keeps the ring legible: it is a shape on the cell, not a colour that a small screen washes out.
   await page.setViewportSize({ width: 390, height: 844 });
