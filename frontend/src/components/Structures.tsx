@@ -447,9 +447,12 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
                       <rect className="cell-box" x={c * C} y={r * C} width={C} height={C}/>
                       <text className="cell-value" x={c * C + C / 2} y={r * C + C / 2 + (old ? 9 : 4)} textAnchor="middle">{fmt(v, 5, nullWord)}</text>
                       {old && <text className="cell-old" data-testid={`old-cell-${id}-${r}-${c}`} x={c * C + C / 2} y={r * C + 14} textAnchor="middle">{fmt(old, 5, nullWord)}</text>}</g>
-                      {ring && <rect className={`access-ring${ring.mode !== 'read' ? ' strong' : ''}${ring.exact ? '' : ' guess'}`} data-testid={`access-ring-${id}-${r}-${c}`}
-                        data-mode={ring.mode} data-exact={ring.exact ? 'yes' : 'no'}
-                        x={c * C - ringPad} y={r * C - ringPad} width={C + ringPad * 2} height={C + ringPad * 2} rx={4} strokeWidth={ringW}/>}
+                      {ring && <g className="access" data-testid={`access-ring-${id}-${r}-${c}`} data-mode={ring.mode} data-exact={ring.exact ? 'yes' : 'no'}>
+                        <rect className={`access-ring${ring.mode !== 'read' ? ' strong' : ''}${ring.exact ? '' : ' guess'}`}
+                          x={c * C - ringPad} y={r * C - ringPad} width={C + ringPad * 2} height={C + ringPad * 2} rx={4} strokeWidth={ringW}/>
+                        {ring.mode !== 'read' && <path className="access-in"
+                          d={`M ${c * C + C / 2 - 5} ${r * C - 13} L ${c * C + C / 2 + 5} ${r * C - 13} L ${c * C + C / 2} ${r * C - 6} Z`}/>}
+                      </g>}
                     </g>;
                   })}
                   <text className="cell-index" x={-8} y={r * C + C / 2 + 4} textAnchor="end">{r}</text>
