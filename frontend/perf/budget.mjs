@@ -10,6 +10,10 @@
 // chunk (140.3 -> 148.5 KB on this build), while the first screen, the number that decides how fast the page opens,
 // is unchanged at 87.9 KB of its 95 KB. A bigger raise than that, or a rise in the first-screen budget, is a
 // different decision and should be argued for on its own.
+// allJsKb went from 155 to 156 for the structure fixes (a graph label with no row, an edge list read either way round,
+// a matrix that keeps its grid and names the row it draws, and the arrow-in on a grid cell): 0.03 KB gzipped of new
+// code, over a baseline that was already sitting on the 155 limit, so the limit moves by 1 KB rather than by 0.03.
+// The first screen is unchanged at 89.3 KB of its 95 KB, and every replay timing is unchanged.
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
