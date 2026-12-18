@@ -22,6 +22,7 @@ export interface Box {
 // An arrow from one box (and, for arrays, one cell) to another drawn box.
 export interface Link { from: string; cell?: number; to: string; port?: { x: number; y: number };
   at?: { x: number; y: number };   // the arrow ends here (target box coordinates): the top of one cell, for a pointer into an array
+  row?: number;                    // into this row of a grid: a variable that names one row of a matrix the grid still draws
   // M6 graph edges: a finished path (in the source box's coordinates), whether the line has a head at both ends
   // (the two vertices point at each other), and a multiplicity label when the same edge is stored more than once.
   d?: string; both?: boolean; label?: string; mid?: { x: number; y: number };
@@ -261,13 +262,17 @@ function stringKeyedAdj(heap: TraceEvent['heap'], n: HeapNode, id: string, refs:
   const to = allWeighted ? weighted.map((w) => w!.to) : (plain as string[][]);
   const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
   if (to.reduce((k, r) => k + r.length, 0) > ADJ_LIMITS.edges) return null;
-  const rows: number[][] = [];
-  for (const r of to) {
-    const idx: number[] = [];
-    for (const t of r) { const i = index.get(t); if (i === undefined) return null; idx.push(i); }   // a target that is not a key: refused
-    rows.push(idx);
-  }
-  return { outer: id, base: 0, n: index.size, lists, rows, weights: wts, labels };
+  // A label that is only a target still names a vertex: it has no row of its own, so it is drawn with no outgoing edges.
+  // Refusing the whole graph because one label never appears as a key hid a structure the reader asked for, and the data
+  // says exactly what to draw. The keys keep their insertion order; targets that are not keys follow in first-seen order.
+  for (const r of to) for (const t of r) if (!index.has(t)) { index.set(t, labels.length); labels.push(t); }
+  if (index.size > ADJ_LIMITS.vertices) return null;
+  const rows: number[][] = to.map((r) => r.map((t) => index.get(t)!));
+  const outLists = lists.slice();
+  for (let i = lists.length; i < index.size; i++) { rows.push([]); outLists.push(`${id}#none${i}`); }
+  if (new Set(outLists).size !== outLists.length) return null;
+  const weights = wts ? [...wts, ...Array.from({ length: index.size - wts.length }, () => [] as number[])] : undefined;
+  return { outer: id, base: 0, n: index.size, lists: outLists, rows, weights, labels };
 }
 
 // The names of the variables that point at a structure, without repeating one. A frame-qualified name (`dijkstra:graph`)
@@ -432,32 +437,53 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
       if (v.length === 2) pairs.push([v[0], v[1]]); else triples.push([v[0], v[1], v[2]]);
     }
     if (!ok || new Set(shapes).size !== 1) continue;
-    const idx = shapes[0] === 2 ? pairs.flat() : triples.flatMap(([, u, v]) => [u, v]);
-    const lo = Math.min(...idx), hi = Math.max(...idx);
-    const cnt = hi - lo + 1;
-    if (lo !== 0 && lo !== 1) continue;                                    // indexes start at 0 or 1, nothing else
-    if (cnt < 2 || cnt > ADJ_LIMITS.vertices) continue;
-    if (new Set(idx).size !== cnt) continue;                               // a gap means it is not a vertex set
-    const edgesN = pairs.length + triples.length;
-    if (edgesN < cnt - 1) continue;                                        // fewer edges than a spanning tree: not a graph
-    const rows: number[][] = Array.from({ length: cnt }, () => []);
-    const ws: number[][] = Array.from({ length: cnt }, () => []);
+    // A 3-int row is (weight, u, v) as Kruskal writes it, or (u, v, weight) as a program that keeps the weight last
+    // writes it, and the recording does not say which. Both readings are tried and the one whose two index columns fill
+    // 0..n-1 with no gap wins. When both fit, or neither does, the list is refused rather than guessed at: a wrong
+    // reading draws a plausible graph over the wrong vertices, which is worse than drawing nothing.
+    const readings: { edges: [number, number][]; weights?: number[] }[] = [];
+    if (shapes[0] === 2) readings.push({ edges: pairs.map(([u, v]) => [u, v]) });
+    else {
+      readings.push({ edges: triples.map(([, u, v]) => [u, v]), weights: triples.map(([w]) => w) });      // (weight, u, v)
+      readings.push({ edges: triples.map(([u, v]) => [u, v]), weights: triples.map(([, , w]) => w) });      // (u, v, weight)
+    }
+    type Fit = { edges: [number, number][]; weights?: number[]; lo: number; cnt: number };
+    const fits = readings.map((r): Fit | null => {
+      const idx = r.edges.flat(), lo = Math.min(...idx), hi = Math.max(...idx), cnt = hi - lo + 1;
+      const good = (lo === 0 || lo === 1)                                     // indexes start at 0 or 1, nothing else
+        && cnt >= 2 && cnt <= ADJ_LIMITS.vertices
+        && new Set(idx).size === cnt                                          // a gap means it is not a vertex set
+        && r.edges.length >= cnt - 1;                                         // fewer edges than a spanning tree: not a graph
+      return good ? { edges: r.edges, weights: r.weights, lo, cnt } : null;
+    }).filter((r): r is Fit => r !== null);
+    // Both readings can fit: Kruskal's [(1, 0, 1), (2, 0, 2), ...] reads as a 4-vertex graph with weights first and as a
+    // 5-vertex graph with weights last, and a (u, v, w) list whose weights are 1..4 does the same in reverse. The weight
+    // column is what inflates the vertex count in the wrong reading, so the reading that needs fewer vertices wins; when
+    // the counts are equal the data really does not say, and the list is refused rather than guessed at.
+    const fewest = Math.min(...fits.map((f) => f.cnt));
+    const best = fits.filter((f) => f.cnt === fewest);
+    if (best.length !== 1) continue;
+    const chosen = best[0];
+    const rows: number[][] = Array.from({ length: chosen.cnt }, () => []);
+    const ws: number[][] = Array.from({ length: chosen.cnt }, () => []);
     // A self-loop (an edge from a vertex to itself, or a Kruskal row that reads as one) is dropped, not fatal: refusing
     // the whole list drew nothing at all for a program that is otherwise a graph.
     const addEdge = (u: number, v: number, w?: number) => {
-      const a = u - lo, b = v - lo;
+      const a = u - chosen.lo, b = v - chosen.lo;
       if (a === b) return true;
-      if (a < 0 || b < 0 || a >= cnt || b >= cnt) return false;
+      if (a < 0 || b < 0 || a >= chosen.cnt || b >= chosen.cnt) return false;
       rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
       if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
       return true;
     };
     let bad = false;
-    for (const [u, v] of pairs) if (!addEdge(u, v)) { bad = true; break; }
-    if (!bad) for (const [w, u, v] of triples) if (!addEdge(u, v, w)) { bad = true; break; }
+    for (let i = 0; i < chosen.edges.length && !bad; i++) {
+      const [u, v] = chosen.edges[i];
+      if (!addEdge(u, v, chosen.weights ? chosen.weights[i] : undefined)) bad = true;
+    }
     if (bad) continue;
     if (rows.flat().length > ADJ_LIMITS.edges * 2) continue;
-    out.push({ outer: id, base: lo as 0 | 1, n: cnt, lists: Array.from({ length: cnt }, (_, i) => `${id}#edge${i}`), rows, weights: triples.length ? ws : undefined });
+    out.push({ outer: id, base: chosen.lo as 0 | 1, n: chosen.cnt, lists: Array.from({ length: chosen.cnt }, (_, i) => `${id}#edge${i}`), rows, weights: chosen.weights ? ws : undefined });
   }
   return out;
 }
@@ -478,12 +504,12 @@ export function adjacencyOf(trace: Trace): Map<string, 0 | 1> {
 // or the same row twice) keeps the plain view, so aliasing is never hidden; so does a row the recording cut off, a cell that
 // holds a reference, rows of different widths, and anything over the caps. An adjacency list is checked first.
 export const MATRIX_LIMITS = { rows: 30, cols: 30 };
-export interface MatrixSpec { outer: string; rows: string[]; cols: number }
+export interface MatrixSpec { outer: string; rows: string[]; cols: number; alias: { id: string; row: number }[] }   // alias: rows a variable also names, kept visible beside the grid
 export function matrixSpec(event: TraceEvent, skip: ReadonlySet<string> = new Set(), known?: ReadonlySet<string>): MatrixSpec[] {
-  const heap = event.heap, out: MatrixSpec[] = [], refs = new Map<string, number>();
-  const bump = (v: Value) => { if (v.kind === 'ref') refs.set(v.id, (refs.get(v.id) ?? 0) + 1); };
-  for (const n of Object.values(heap)) { Object.values(n.fields ?? {}).forEach(bump); (n.items ?? []).forEach(bump); (n.entries ?? []).forEach(([k, v]) => { bump(k); bump(v); }); }
-  for (const f of event.frames) for (const v of Object.values(f.locals)) bump(v);
+  const heap = event.heap, out: MatrixSpec[] = [], refs = new Map<string, number>(), varRefs = new Map<string, number>();
+  const bump = (m: Map<string, number>, v: Value) => { if (v.kind === 'ref') m.set(v.id, (m.get(v.id) ?? 0) + 1); };
+  for (const n of Object.values(heap)) { Object.values(n.fields ?? {}).forEach((v) => bump(refs, v)); (n.items ?? []).forEach((v) => bump(refs, v)); (n.entries ?? []).forEach(([k, v]) => { bump(refs, k); bump(refs, v); }); }
+  for (const f of event.frames) for (const v of Object.values(f.locals)) bump(varRefs, v);
   const plainArray = (n: HeapNode | undefined): n is HeapNode => !!n && isArray(n) && !STACK_TYPES.includes(n.type) && !QUEUE_TYPES.includes(n.type) && arrayOmitted(n) === 0;
   for (const id of Object.keys(heap)) {
     const n = heap[id];
@@ -493,12 +519,17 @@ export function matrixSpec(event: TraceEvent, skip: ReadonlySet<string> = new Se
     if (items.length < (known?.has(id) ? 1 : 2) || items.length > MATRIX_LIMITS.rows) continue;
     if (!items.every((r) => r.kind === 'ref' && r.id !== id)) continue;
     const rows = items.map((r) => (r as { kind: 'ref'; id: string }).id);
-    if (new Set(rows).size !== rows.length || rows.some((r) => (refs.get(r) ?? 0) !== 1)) continue;
+    if (new Set(rows).size !== rows.length || rows.some((r) => (refs.get(r) ?? 0) !== 1)) continue;   // the same row twice, or another object holds a row: no grid
     const inner = rows.map((r) => heap[r]);
     if (!inner.every(plainArray) || !inner.every((a) => a.items!.every((v) => v.kind === 'scalar'))) continue;
     const cols = inner[0].items!.length;
     if (cols < 1 || cols > MATRIX_LIMITS.cols || inner.some((a) => a.items!.length !== cols)) continue;
-    out.push({ outer: id, rows, cols });
+    // A row that something else also points at (a variable `row = grid[1]`, or another array holding it) is not a reason
+    // to lose the grid: the grid is drawn, and that row keeps its own box with an arrow into its row, so the second name
+    // stays visible instead of being hidden behind the grid.
+    const alias = rows.map((r, i) => ({ id: r, row: i })).filter((a) => (varRefs.get(a.id) ?? 0) > 0);
+    if (alias.length && (rows.length < 2 || cols < 2)) continue;        // one row of equal buckets is a table, not a grid
+    out.push({ outer: id, rows, cols, alias });
   }
   return out;
 }
@@ -705,7 +736,11 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   const adjSpecs = [...forced.map(graphReadingOf), ...adjacencySpec(event, state.adjOf).filter((s) => !forcedIds.has(s.outer))];
   const adjHidden = new Set(adjSpecs.flatMap((a) => [a.outer, ...a.lists]));
   const adjNameOf = new Map(adjSpecs.map((a) => [a.outer, [] as string[]]));
-  const matSpecs = matrixSpec(event, adjHidden, state.matOf), matOf = new Map(matSpecs.map((m) => [m.outer, m])), matHidden = new Set(matSpecs.flatMap((m) => m.rows));
+  const matSpecs = matrixSpec(event, adjHidden, state.matOf), matOf = new Map(matSpecs.map((m) => [m.outer, m]));
+  // Rows a variable also names stay out of matHidden: they are drawn as their own box, with an arrow into their row.
+  const matAlias = new Map<string, { outer: string; row: number }>();
+  for (const m of matSpecs) for (const a of m.alias) if (!matAlias.has(a.id)) matAlias.set(a.id, { outer: m.outer, row: a.row });
+  const matHidden = new Set(matSpecs.flatMap((m) => m.rows).filter((r) => !matAlias.has(r)));
   for (const f of event.frames) for (const [name, v] of Object.entries(f.locals))
     if (v.kind === 'ref' && adjNameOf.has(v.id)) adjNameOf.get(v.id)!.push(f.depth === 0 ? name : `${f.function}:${name}`);
   const linkField = linkFieldsByType(heap);
@@ -990,6 +1025,10 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     if (!isArray(n) || !boxes[id]) continue;
     n.items!.forEach((v, cell) => { if (v.kind === 'ref' && boxes[v.id]) links.push({ from: id, cell, to: v.id, ...atOf(v) }); });
   }
+
+  // A row a variable also names: its own box points into its row of the grid, so the grid stays a grid and the second
+  // name is still on screen.
+  for (const [rowId, a] of matAlias) if (boxes[rowId] && boxes[a.outer]) links.push({ from: rowId, to: a.outer, row: a.row });
 
   // The value band is as wide as the boxes it holds at this step (never wider than the heap content).
   if (values.length) width = Math.max(width, GEOM.pad * 2 + Math.min(values.length, VALUE.cols) * (VALUE.w + VALUE.gap) - VALUE.gap);

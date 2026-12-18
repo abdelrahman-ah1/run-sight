@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parseTrace } from '../src/parseTrace';
 import type { HeapNode, TraceEvent, Value } from '../src/types';
-import { sceneCache, buildScenes, changedBetween, laneSummary, linkPath, GEOM, cardRows, matrixSpec, VALUE, VALUE_ROW_H, valueBandH, valueBoxes, valueRowsOf } from '../src/structures';
+import { sceneCache, buildScenes, buildScene, newLayoutState, adjacencySpec, changedBetween, laneSummary, linkPath, GEOM, cardRows, matrixSpec, VALUE, VALUE_ROW_H, valueBandH, valueBoxes, valueRowsOf } from '../src/structures';
 const load = (name: string) => parseTrace(readFileSync(new URL(`../public/examples/${name}.trace.json`, import.meta.url), 'utf8'));
 const lanes = (name: string) => { const t = load(name), s = buildScenes(t); return t.events.map((e, i) => s[i].lanes.map((l) => laneSummary(l, e, s[i]))); };
 const last = <T,>(a: T[]) => a[a.length - 1];
@@ -182,10 +182,21 @@ describe('matrices', () => {
     ({ step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap, stdout: '', stderr: '', truncated: [] });
   const grid = { o1: list([ref('o2'), ref('o3')]), o2: list([int(1), int(2)]), o3: list([int(3), int(4)]) };
   it('equal rows of plain values: one grid', () => {
-    expect(matrixSpec(event(grid, { g: ref('o1') }))).toEqual([{ outer: 'o1', rows: ['o2', 'o3'], cols: 2 }]);
+    expect(matrixSpec(event(grid, { g: ref('o1') }))).toEqual([{ outer: 'o1', rows: ['o2', 'o3'], cols: 2, alias: [] }]);
   });
-  it('keeps the plain view when a row is shared, the rows differ in width, or a cell holds a reference', () => {
-    expect(matrixSpec(event(grid, { g: ref('o1'), row: ref('o3') }))).toEqual([]);                       // row = g[1]
+  it('keeps the grid when a variable also names a row, and reports that row as an alias', () => {
+    expect(matrixSpec(event(grid, { g: ref('o1'), row: ref('o3') })))
+      .toEqual([{ outer: 'o1', rows: ['o2', 'o3'], cols: 2, alias: [{ id: 'o3', row: 1 }] }]);
+  });
+  it('draws the aliased row as its own box pointing into its row of the grid', () => {
+    const e = event(grid, { g: ref('o1'), row: ref('o3') }), scene = buildScene(e, newLayoutState());
+    expect(scene.boxes.o1.matrix).toEqual({ rows: ['o2', 'o3'], cols: 2 });
+    expect(scene.boxes.o3).toBeDefined();                                       // the second name keeps its own box
+    const link = scene.links.find((l) => l.from === 'o3' && l.to === 'o1');
+    expect(link?.row).toBe(1);                                                  // into row 1 of the grid
+    expect(linkPath(link!, scene.boxes)).toBeTruthy();                 // a routed arrow into the grid
+  });
+  it('keeps the plain view when the rows differ in width, a cell holds a reference, or the same row appears twice', () => {
     expect(matrixSpec(event({ ...grid, o3: list([int(3)]) }, { g: ref('o1') }))).toEqual([]);           // ragged
     expect(matrixSpec(event({ ...grid, o3: list([int(3), ref('o2')]) }, { g: ref('o1') }))).toEqual([]); // a reference in a cell
     expect(matrixSpec(event({ o1: list([ref('o2'), ref('o2')]), o2: list([int(1)]) }, { g: ref('o1') }))).toEqual([]);   // the same row twice
@@ -256,5 +267,65 @@ describe('C++ scalars: one box per variable, updated in place', () => {
     const s = last(buildScenes(trace([at(0, { a: int(1), b: int(2) })])));
     expect(s.values.map((v) => v.name)).toEqual(['a', 'b']);
     expect(s.values[1].x).toBeGreaterThan(s.values[0].x);
+  });
+});
+
+describe('a graph label that is only a target', () => {
+  const str = (value: string) => ({ kind: 'scalar' as const, type: 'str', value });
+  const ref = (id: string) => ({ kind: 'ref' as const, id });
+  const list = (items: Value[]) => ({ type: 'list', items, length: items.length });
+  const dict = (entries: [Value, Value][]) => ({ type: 'dict', entries, length: entries.length });
+  const event = (heap: Record<string, HeapNode>, locals: Record<string, Value>): TraceEvent =>
+    ({ step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap, stdout: '', stderr: '', truncated: [] });
+  const graph = { o1: dict([[str('A'), ref('o2')], [str('B'), ref('o3')]]), o2: list([str('B')]), o3: list([str('C')]) };
+
+  it('becomes a vertex with no outgoing edges instead of refusing the whole graph', () => {
+    const [spec] = adjacencySpec(event(graph, { g: ref('o1') }));
+    expect(spec.n).toBe(3);
+    expect(spec.labels).toEqual(['A', 'B', 'C']);
+    expect(spec.rows).toEqual([[1], [2], []]);                 // C has no row of its own
+    expect(spec.lists).toHaveLength(3);
+  });
+  it('still refuses a dict whose rows are a uniform rectangle, or whose keys repeat', () => {
+    const rect = { o1: dict([[str('A'), ref('o2')], [str('B'), ref('o3')]]), o2: list([str('B'), str('C')]), o3: list([str('A'), str('C')]) };
+    expect(adjacencySpec(event(rect, { g: ref('o1') }))).toEqual([]);
+    const twice = { o1: dict([[str('A'), ref('o2')], [str('A'), ref('o3')]]), o2: list([str('B')]), o3: list([]) };
+    expect(adjacencySpec(event(twice, { g: ref('o1') }))).toEqual([]);
+  });
+});
+
+describe('an edge list with the weight first or last', () => {
+  const int = (value: number) => ({ kind: 'scalar' as const, type: 'int', value });
+  const ref = (id: string) => ({ kind: 'ref' as const, id });
+  const tuple = (items: Value[]) => ({ type: 'tuple', items, length: items.length });
+  const list = (items: Value[]) => ({ type: 'list', items, length: items.length });
+  const event = (heap: Record<string, HeapNode>, locals: Record<string, Value>): TraceEvent =>
+    ({ step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap, stdout: '', stderr: '', truncated: [] });
+  const edges = (rows: number[][]) => {
+    const heap: Record<string, HeapNode> = {};
+    const ids = rows.map((r, i) => { heap[`t${i}`] = tuple(r.map(int)); return `t${i}`; });
+    heap.o1 = list(ids.map(ref));
+    return heap;
+  };
+
+  it('reads (weight, u, v) as Kruskal writes it', () => {
+    const [s] = adjacencySpec(event(edges([[4, 0, 1], [1, 0, 2], [2, 2, 1], [1, 1, 3], [5, 2, 3]]), { e: ref('o1') }));
+    expect(s.n).toBe(4);
+    expect(s.rows[0]).toEqual([1, 2]);
+  });
+  it('reads (u, v, weight) when only that reading fits', () => {
+    const [s] = adjacencySpec(event(edges([[0, 1, 10], [0, 2, 20], [2, 1, 5], [1, 3, 7]]), { e: ref('o1') }));
+    expect(s.n).toBe(4);
+    expect(s.rows[0]).toEqual([1, 2]);                        // 0 -> 1 and 0 -> 2, weights 10 and 20
+    expect(s.weights?.[0]).toEqual([10, 20]);
+  });
+  it('picks the reading that needs fewer vertices when both fit, and refuses when the counts tie', () => {
+    // (u, v, w) with weights 4, 1, 2, 1, 5: read as (w, u, v) it needs 5 vertices, read as (u, v, w) it needs 4, and the
+    // weights are what inflates the wrong reading, so the 4-vertex reading wins.
+    const [s] = adjacencySpec(event(edges([[0, 1, 4], [0, 2, 1], [2, 1, 2], [1, 3, 1], [2, 3, 5]]), { e: ref('o1') }));
+    expect(s.n).toBe(4);
+    expect(s.rows[0]).toEqual([1, 2]);
+    // Both readings need three vertices: the data does not say which column is the weight, so nothing is drawn.
+    expect(adjacencySpec(event(edges([[1, 0, 2], [2, 1, 0]]), { e: ref('o1') }))).toEqual([]);
   });
 });

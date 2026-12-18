@@ -367,8 +367,11 @@ describe('a dict keyed by labels names its own vertices', () => {
     const scene = buildScene(e, newLayoutState());
     expect(scene.links.filter((l) => l.from.startsWith(`${one.outer}#`) && l.to.startsWith(`${one.outer}#`))).toHaveLength(1);
   });
-  it('refuses a target that is not a key rather than drawing a vertex with no row', () => {
-    expect(adjacencySpec(strDictEvent({ A: [['B', 1]], B: [['Z', 2]] }))).toHaveLength(0);
+  it('draws a target that is not a key as a vertex with no outgoing edges', () => {
+    const [spec] = adjacencySpec(strDictEvent({ A: [['B', 1]], B: [['Z', 2]] }));
+    expect(spec.n).toBe(3);
+    expect(spec.labels).toEqual(['A', 'B', 'Z']);
+    expect(spec.rows).toEqual([[1], [2], []]);                      // Z has no row of its own
     expect(adjacencySpec(strDictEvent({ A: ['B'], B: [] }))).toHaveLength(1);
   });
   it('refuses a mixed int and string key set, a repeated label, and a uniform rectangle', () => {

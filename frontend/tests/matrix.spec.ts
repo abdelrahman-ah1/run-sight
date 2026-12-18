@@ -35,11 +35,11 @@ test('C++: a 2D array is a grid with its char rows', async ({ page }) => {
   await expect(page.getByTestId('lane-summaries')).toContainText('2 × 2 grid');
 });
 
-test('a row that a variable also holds keeps the plain view', async ({ page }) => {
+test('a row that a variable also holds keeps the grid, and the row keeps its own box', async ({ page }) => {
   await record(page, 'grid = [[1, 2], [3, 4]]\nrow = grid[1]\nrow[0] = 9\n');
   await page.getByRole('button', { name: 'Last', exact: true }).click();
-  await expect(page.locator('.vnode.matrix')).toHaveCount(0);
-  await expect(page.getByTestId('lane-summaries')).toContainText('(row): [9, 4]');
+  await expect(page.locator('.vnode.matrix')).toHaveCount(1);            // the grid is drawn
+  await expect(page.getByTestId('lane-summaries')).toContainText('(row): [9, 4]');   // and the second name is still on screen
 });
 
 test('reading a whole row rings that row of the grid', async ({ page }) => {
