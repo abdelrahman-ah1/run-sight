@@ -289,12 +289,18 @@ export const Structures = memo(function Structures({ scene: memoryScene, event, 
     </g>;
   };
   const adjGroups = scene.adjGroups ?? [], ambiguous = scene.ambiguous ?? [];
+  // A grid is a structure too: the panel says so instead of falling through to "no structure at this step" while a
+  // matrix is on screen. Rows a variable also names are counted, because the picture shows them.
+  const matrices = Object.values(scene.boxes).filter((b) => b.matrix);
+  const namedRows = scene.links.filter((l) => l.row !== undefined).length;
   return <section className={`panel structures${fullscreen ? ' is-fullscreen' : ''}`} aria-label="Structures" data-fullscreen={fullscreen ? 'yes' : 'no'}
     data-decision={structScene?.decision ?? (structView ? struct?.decisions[0]?.by ?? '' : '')}>
     <div className="structures-head"><h2>Structures <small>{adjGroups.length
       ? `the adjacency list drawn as a graph: ${adjGroups.reduce((n, g) => n + g.vertices.length, 0)} vertices, ${scene.links.filter((l) => l.from.includes('#') && l.to.includes('#')).length} edges`
       : structScene
       ? `the structure the pointers make: ${Object.keys(structScene.boxes).length} nodes, ${structScene.links.length} edges, decided by ${structScene.decision}`
+      : matrices.length
+      ? `the matrix the rows make: ${matrices.map((b) => `${b.matrix!.rows.length} rows, ${b.matrix!.cols} columns`).join('; ')}${namedRows ? `, with ${namedRows} row${namedRows === 1 ? '' : 's'} also named by a variable` : ''}`
       : struct && !struct.spec ? `no structure at this step (${struct.decisions[0]?.by ?? 'nothing to read'}): the memory view`
       : `every captured object, and each variable's plain value in its own box`}</small></h2>
         {fullscreen && playback && count !== undefined && <div className="fs-steps" role="group" aria-label="Playback controls">
