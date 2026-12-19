@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
@@ -1276,6 +1277,35 @@ _HOME_FOOTER = (
     f'<p class="rs-build">RunSight v{APP_VERSION_SHORT} &middot; Trace v{TRACE_VERSION} (Python and C++)</p>'
 )
 HOME_INTRO = HOME_INTRO.replace("__HOME_FOOTER__", _HOME_FOOTER)
+
+
+# One address per page. A page written with a trailing slash (/learn/cpp-visualizer/) or as the home page's file name
+# (/index.html) is the same page as the one the site links to, and both used to land on the 404 page: the pages live at
+# /learn/<slug>, /terms and so on, and only "/" serves the built app with its intro. Nothing on the site links that way,
+# so this is for addresses from outside it - a hand-typed one, or a stale search result. A 301 sends the reader to the
+# address the site itself uses, and leaves one address per page for a crawler.
+#
+# /api/ is left alone: an API answer is not a page, and its own routes decide what a trailing slash means.
+NOT_REDIRECTED = ("/api/",)
+
+
+def canonical_path(path: str) -> str | None:
+    """The address this one should be sent to, or None when it is already the one the site uses."""
+    if path == "/index.html":
+        return "/"
+    if len(path) > 1 and path.endswith("/") and not path.startswith(NOT_REDIRECTED):
+        return path.rstrip("/")
+    return None
+
+
+@app.middleware("http")
+async def one_address_per_page(request: Request, call_next):
+    if request.method in ("GET", "HEAD"):
+        target = canonical_path(request.url.path)
+        if target is not None:
+            query = request.url.query
+            return RedirectResponse(f"{target}?{query}" if query else target, status_code=301)
+    return await call_next(request)
 
 
 # Public mode: the built frontend (npm run build) from the same address, so the page and /api share one origin. Mounted
