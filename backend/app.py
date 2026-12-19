@@ -1298,14 +1298,28 @@ def canonical_path(path: str) -> str | None:
     return None
 
 
-@app.middleware("http")
-async def one_address_per_page(request: Request, call_next):
-    if request.method in ("GET", "HEAD"):
-        target = canonical_path(request.url.path)
-        if target is not None:
-            query = request.url.query
-            return RedirectResponse(f"{target}?{query}" if query else target, status_code=301)
-    return await call_next(request)
+class OneAddressPerPage:
+    """The redirect, as plain ASGI rather than a BaseHTTPMiddleware.
+
+    A middleware built from `@app.middleware("http")` runs the app in a task of its own and does not pass a dropped
+    connection through the way the server does: a run cancelled by a closed tab then keeps going until its own time
+    limit instead of being killed at once (backend/tests/test_cancel.py measures exactly that). This one answers the
+    redirect itself and hands every other request to the app untouched, so a disconnect reaches it as it always did."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("method") in ("GET", "HEAD"):
+            target = canonical_path(scope.get("path", ""))
+            if target is not None:
+                query = scope.get("query_string", b"").decode()
+                await RedirectResponse(f"{target}?{query}" if query else target, status_code=301)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(OneAddressPerPage)
 
 
 # Public mode: the built frontend (npm run build) from the same address, so the page and /api share one origin. Mounted
