@@ -277,3 +277,123 @@ describe('weighted object graphs: Node.edges holds Edge(target, weight) records'
     expect(short.more).toBe(0);
   });
 });
+
+describe('common Python graph shapes stay graphs, not plain object boxes', () => {
+  const ref = (id: string) => ({ kind: 'ref' as const, id });
+  const int = (value: number) => ({ kind: 'scalar' as const, type: 'int', value });
+  const str = (value: string) => ({ kind: 'scalar' as const, type: 'str', value });
+  const hnode = (n: unknown) => n as TraceEvent['heap'][string];
+  const list = (...ids: string[]) => hnode({ type: 'list', items: ids.map(ref), length: ids.length });
+  const set = (...ids: string[]) => hnode({ type: 'set', items: ids.map(ref) });
+  const strSet = (...vals: string[]) => hnode({ type: 'set', items: vals.map(str) });
+  const map = (entries: unknown[]) => hnode({ type: 'dict', entries, length: entries.length });
+  const edgeEvent = (heap: TraceEvent['heap']) => ({ step: 0, event: 'line', line: 1,
+    frames: [{ depth: 0, function: '<module>', line: 1, locals: { a: ref(Object.keys(heap)[0]) } }], heap } as unknown as TraceEvent);
+  const graphLabels = (ev: TraceEvent) => {
+    const scene = buildScene(ev, newLayoutState());
+    return scene.links.filter((l) => l.label).map((l) => `${l.from}>${l.to}:${l.label}`).sort();
+  };
+
+  it('reads Edge records with common field names to/cost and dest/w, with pointer targets', () => {
+    const make = (targetName: string, weightName: string) => edgeEvent({
+      A: hnode({ type: 'Node', fields: { name: str('A'), edges: ref('lA') } }),
+      B: hnode({ type: 'Node', fields: { name: str('B'), edges: ref('lB') } }),
+      C: hnode({ type: 'Node', fields: { name: str('C'), edges: ref('lC') } }),
+      lA: list('eAB', 'eAC'), lB: list('eBC'), lC: list(),
+      eAB: hnode({ type: 'Edge', fields: { [targetName]: ref('B'), [weightName]: int(4) } }),
+      eAC: hnode({ type: 'Edge', fields: { [targetName]: ref('C'), [weightName]: int(2) } }),
+      eBC: hnode({ type: 'Edge', fields: { [targetName]: ref('C'), [weightName]: int(1) } }),
+    });
+    for (const [t, w] of [['to', 'cost'], ['dest', 'w']] as const) {
+      const ev = make(t, w), gs = graphSpec(ev);
+      expect(gs.vertices).toEqual(['A', 'B', 'C']);
+      expect([...gs.hidden].sort()).toEqual(['eAB', 'eAC', 'eBC']);
+      expect(vertexEdges(ev.heap, 'A', gs)).toEqual(['B', 'C']);
+      expect(graphLabels(ev)).toEqual(['A>B:4', 'A>C:2', 'B>C:1']);
+    }
+  });
+
+  it('resolves Edge records whose to/dest target is a vertex label, including edge dicts', () => {
+    const named = edgeEvent({
+      X: hnode({ type: 'N', fields: { name: str('X'), edges: ref('lX') } }),
+      Y: hnode({ type: 'N', fields: { name: str('Y'), edges: ref('lY') } }),
+      Z: hnode({ type: 'N', fields: { name: str('Z'), edges: ref('lZ') } }),
+      lX: list('eXY', 'eXZ'), lY: list('eYZ'), lZ: list(),
+      eXY: hnode({ type: 'Edge', fields: { dest: str('Y'), w: int(3) } }),
+      eXZ: hnode({ type: 'Edge', fields: { dest: str('Z'), w: int(1) } }),
+      eYZ: hnode({ type: 'Edge', fields: { dest: str('Z'), w: int(2) } }),
+    });
+    const gs = graphSpec(named);
+    expect(gs.vertices).toEqual(['X', 'Y', 'Z']);
+    expect(vertexEdges(named.heap, 'X', gs)).toEqual(['Y', 'Z']);
+    expect(graphLabels(named)).toEqual(['X>Y:3', 'X>Z:1', 'Y>Z:2']);
+    const scene = buildScene(named, newLayoutState());
+    for (const id of ['lX', 'lY', 'lZ', 'eXY', 'eXZ', 'eYZ']) expect(scene.boxes[id]).toBeUndefined();
+
+    const dictEdges = edgeEvent({
+      X: hnode({ type: 'N', fields: { name: str('X'), edges: ref('lX') } }),
+      Y: hnode({ type: 'N', fields: { name: str('Y'), edges: ref('lY') } }),
+      Z: hnode({ type: 'N', fields: { name: str('Z'), edges: ref('lZ') } }),
+      lX: list('dXY', 'dXZ'), lY: list('dYZ'), lZ: list(),
+      dXY: map([[str('to'), str('Y')], [str('cost'), int(3)]]),
+      dXZ: map([[str('to'), str('Z')], [str('cost'), int(1)]]),
+      dYZ: map([[str('to'), str('Z')], [str('cost'), int(2)]]),
+    });
+    const dgs = graphSpec(dictEdges);
+    expect(dgs.vertices).toEqual(['X', 'Y', 'Z']);
+    expect([...dgs.hidden].sort()).toEqual(['dXY', 'dXZ', 'dYZ']);
+    expect(graphLabels(dictEdges)).toEqual(['X>Y:3', 'X>Z:1', 'Y>Z:2']);
+  });
+
+  it('reads sets of neighbour vertices or neighbour labels on a Node', () => {
+    const refSets = edgeEvent({
+      A: hnode({ type: 'Node', fields: { name: str('A'), friends: ref('sA') } }),
+      B: hnode({ type: 'Node', fields: { name: str('B'), friends: ref('sB') } }),
+      C: hnode({ type: 'Node', fields: { name: str('C'), friends: ref('sC') } }),
+      sA: set('B', 'C'), sB: set('C'), sC: set(),
+    });
+    const gs = graphSpec(refSets);
+    expect(gs.vertices).toEqual(['A', 'B', 'C']);
+    expect([...gs.collapsed.keys()].sort()).toEqual(['sA', 'sB', 'sC']);
+    expect(vertexEdges(refSets.heap, 'A', gs)).toEqual(['B', 'C']);
+    const scene = buildScene(refSets, newLayoutState());
+    for (const id of ['sA', 'sB', 'sC']) expect(scene.boxes[id]).toBeUndefined();
+    expect(scene.boxes.A?.vertex).toBe(true);
+
+    const labelSets = edgeEvent({
+      A: hnode({ type: 'N', fields: { name: str('A'), neighbors: ref('sA') } }),
+      B: hnode({ type: 'N', fields: { name: str('B'), neighbors: ref('sB') } }),
+      C: hnode({ type: 'N', fields: { name: str('C'), neighbors: ref('sC') } }),
+      sA: strSet('B', 'C'), sB: strSet('C'), sC: strSet(),
+    });
+    const lgs = graphSpec(labelSets);
+    expect(lgs.vertices).toEqual(['A', 'B', 'C']);
+    expect(vertexEdges(labelSets.heap, 'A', lgs)).toEqual(['B', 'C']);
+    const lscene = buildScene(labelSets, newLayoutState());
+    for (const id of ['sA', 'sB', 'sC']) expect(lscene.boxes[id]).toBeUndefined();
+  });
+
+  it('reads a Node.adj dict of neighbour vertices or labels with weights', () => {
+    const refDict = edgeEvent({
+      A: hnode({ type: 'Node', fields: { name: str('A'), adj: ref('dA') } }),
+      B: hnode({ type: 'Node', fields: { name: str('B'), adj: ref('dB') } }),
+      C: hnode({ type: 'Node', fields: { name: str('C'), adj: ref('dC') } }),
+      dA: map([[ref('B'), int(3)], [ref('C'), int(1)]]), dB: map([[ref('C'), int(2)]]), dC: map([]),
+    });
+    const gs = graphSpec(refDict);
+    expect(gs.vertices).toEqual(['A', 'B', 'C']);
+    expect([...gs.collapsed.keys()].sort()).toEqual(['dA', 'dB', 'dC']);
+    expect(graphLabels(refDict)).toEqual(['A>B:3', 'A>C:1', 'B>C:2']);
+    expect(buildScene(refDict, newLayoutState()).boxes.dA).toBeUndefined();
+
+    const labelDict = edgeEvent({
+      A: hnode({ type: 'N', fields: { name: str('A'), adj: ref('dA') } }),
+      B: hnode({ type: 'N', fields: { name: str('B'), adj: ref('dB') } }),
+      C: hnode({ type: 'N', fields: { name: str('C'), adj: ref('dC') } }),
+      dA: map([[str('B'), int(3)], [str('C'), int(1)]]), dB: map([[str('C'), int(2)]]), dC: map([]),
+    });
+    const lgs = graphSpec(labelDict);
+    expect(lgs.vertices).toEqual(['A', 'B', 'C']);
+    expect(graphLabels(labelDict)).toEqual(['A>B:3', 'A>C:1', 'B>C:2']);
+  });
+});

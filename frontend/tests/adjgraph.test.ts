@@ -9,7 +9,7 @@ import type { Trace, TraceEvent } from '../src/types';
 const load = (n: string): Trace => parseTrace(readFileSync(new URL(`./fixtures/m6/${n}.m6.json`, import.meta.url), 'utf8'));
 
 // A minimal one-frame event with a hand-built heap, for the rejection corpus.
-const scalar = (value: number | string | boolean | null, type?: string) => ({ kind: 'scalar' as const, type: type ?? typeof value === 'number' ? 'int' : typeof value === 'boolean' ? 'bool' : 'str', value });
+const scalar = (value: number | string | boolean | null, type?: string) => ({ kind: 'scalar' as const, type: type ?? (typeof value === 'number' ? 'int' : typeof value === 'boolean' ? 'bool' : 'str'), value });
 const listOf = (items: ReturnType<typeof scalar>[], type = 'list') => ({ type, items, length: items.length });
 const eventWith = (heap: TraceEvent['heap'], locals: Record<string, { kind: 'ref'; id: string }> = {}): TraceEvent =>
   ({ step: 0, event: 'line', line: 1, frames: [{ depth: 0, function: '<module>', line: 1, locals }], heap, stdout: '', stderr: '', truncated: [] });
@@ -406,5 +406,185 @@ describe('a dict keyed by labels names its own vertices', () => {
     const edges = last.links.filter((l) => l.from.includes('#') && l.to.includes('#'));
     expect(edges).toHaveLength(7);
     expect(edges.map((l) => Number(l.label)).sort((a, b) => a - b)).toEqual([2, 3, 4, 4, 5, 10, 11]);
+  });
+});
+
+// Python also writes a graph as a dict of dicts, a dict/list of sets, a flat list of labelled edge tuples, or rows whose
+// edge records use common field names (to/dest/cost/w). None of these may fall back to plain object boxes.
+describe('dict-of-dicts, sets of neighbours, flat label tuples and named edge fields', () => {
+  const heapNode = (n: unknown) => n as TraceEvent['heap'][string];
+  const ref = (id: string) => ({ kind: 'ref' as const, id });
+  const mapNode = (entries: [ReturnType<typeof scalar>, ReturnType<typeof scalar>][], length = entries.length) =>
+    heapNode({ type: 'dict', entries, length });
+  const setNode = (items: ReturnType<typeof scalar>[]) => heapNode({ type: 'set', items });
+
+  const dictOfDictsEvent = (outer: [string | number, [string | number, number][]][]) => {
+    const heap: TraceEvent['heap'] = {};
+    const entries = outer.map(([key, row], i) => {
+      const rid = `row${i}`;
+      heap[rid] = mapNode(row.map(([to, w]) => [scalar(to), scalar(w)]));
+      return [scalar(key), ref(rid)] as [ReturnType<typeof scalar>, { kind: 'ref'; id: string }];
+    });
+    heap['graph'] = mapNode(entries as unknown as [ReturnType<typeof scalar>, ReturnType<typeof scalar>][]);
+    return eventWith(heap, { graph: ref('graph') });
+  };
+
+  it('draws a dict of dicts as a weighted graph, keyed by labels or integer indexes', () => {
+    const labelled = dictOfDictsEvent([
+      ['A', [['B', 4], ['C', 2]]], ['B', [['D', 3]]], ['C', [['D', 1]]], ['D', []],
+    ]);
+    const s = adjacencySpec(labelled);
+    expect(s).toHaveLength(1);
+    expect(s[0].labels).toEqual(['A', 'B', 'C', 'D']);
+    expect(s[0].rows).toEqual([[1, 2], [3], [3], []]);
+    expect(s[0].weights).toEqual([[4, 2], [3], [1], []]);
+    const scene = buildScene(labelled, newLayoutState());
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`graph#${i}`]?.circle).toBe(true);
+    for (const id of ['graph', ...s[0].lists]) expect(scene.boxes[id], `${id} must not be drawn`).toBeUndefined();
+    const links = scene.links.filter((l) => l.from.startsWith('graph#') && l.to.startsWith('graph#'));
+    expect(links.map((l) => Number(l.label)).sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+
+    const indexed = dictOfDictsEvent([[0, [[1, 4], [2, 2]]], [1, [[3, 3]]], [2, [[3, 1]]], [3, []]]);
+    const i = adjacencySpec(indexed)[0];
+    expect(i.labels).toBeUndefined();
+    expect(i.base).toBe(0);
+    expect(i.rows).toEqual([[1, 2], [3], [3], []]);
+    expect(i.weights).toEqual([[4, 2], [3], [1], []]);
+  });
+
+  it('refuses a dict of dicts with a non-numeric weight or mixed key kinds', () => {
+    const badWeight = dictOfDictsEvent([['A', [['B', 4]]], ['B', []]]);
+    badWeight.heap.row0.entries![0][1] = { kind: 'scalar', type: 'str', value: 'heavy' };
+    expect(adjacencySpec(badWeight)).toHaveLength(0);
+    expect(adjacencySpec(dictOfDictsEvent([['A', [['B', 1]]], [1, []]]))).toHaveLength(0);
+  });
+
+  const dictOfSetsEvent = (outer: [string | number, (string | number)[]][]) => {
+    const heap: TraceEvent['heap'] = {};
+    const entries = outer.map(([key, row], i) => {
+      const rid = `set${i}`;
+      heap[rid] = setNode(row.map((x) => scalar(x)));
+      return [scalar(key), ref(rid)] as [ReturnType<typeof scalar>, { kind: 'ref'; id: string }];
+    });
+    heap['graph'] = mapNode(entries as unknown as [ReturnType<typeof scalar>, ReturnType<typeof scalar>][]);
+    return eventWith(heap, { graph: ref('graph') });
+  };
+
+  it('draws dict-of-sets and array-of-sets neighbours, keyed by labels or integer indexes', () => {
+    const labelled = dictOfSetsEvent([['A', ['B', 'C']], ['B', ['D']], ['C', ['D']], ['D', []]]);
+    const s = adjacencySpec(labelled);
+    expect(s).toHaveLength(1);
+    expect(s[0].labels).toEqual(['A', 'B', 'C', 'D']);
+    expect(s[0].rows).toEqual([[1, 2], [3], [3], []]);
+    expect(s[0].weights).toBeUndefined();
+    expect(buildScene(labelled, newLayoutState()).boxes['graph#0']?.circle).toBe(true);
+
+    const indexedSet = dictOfSetsEvent([[0, [1, 2]], [1, [3]], [2, [3]], [3, []]]);
+    expect(adjacencySpec(indexedSet)[0].rows).toEqual([[1, 2], [3], [3], []]);
+    expect(adjacencySpec(indexedSet)[0].weights).toBeUndefined();
+
+    const heap: TraceEvent['heap'] = {};
+    const rows = [[1, 2], [2], [1], []];
+    rows.forEach((r, i) => { heap[`s${i}`] = setNode(r.map((x) => scalar(x))); });
+    heap['adj'] = heapNode({ type: 'list', items: rows.map((_, i) => ref(`s${i}`)), length: rows.length });
+    const arraySets = adjacencySpec(eventWith(heap, { adj: ref('adj') }))[0];
+    expect(arraySets.n).toBe(4);
+    expect(arraySets.base).toBe(0);
+    expect(arraySets.rows).toEqual(rows);
+    expect(arraySets.weights).toBeUndefined();
+  });
+
+  const flatTupleEvent = (rows: (string | number)[][], container: 'list' | 'set' = 'list') => {
+    const heap: TraceEvent['heap'] = {};
+    const items = rows.map((row, i) => {
+      const tid = `t${i}`;
+      heap[tid] = heapNode({ type: 'tuple', items: row.map((v) => scalar(v)), length: row.length });
+      return ref(tid);
+    });
+    heap['edges'] = container === 'set' ? heapNode({ type: 'set', items }) : heapNode({ type: 'list', items, length: items.length });
+    return eventWith(heap, { edges: ref('edges') });
+  };
+
+  it('draws flat label edge tuples, weighted and unweighted, in a list or a set', () => {
+    const weighted = flatTupleEvent([['A', 'B', 4], ['A', 'C', 2], ['B', 'D', 3], ['C', 'D', 1]]);
+    const s = adjacencySpec(weighted)[0];
+    expect(s.labels).toEqual(['A', 'B', 'C', 'D']);
+    expect(s.n).toBe(4);
+    expect(s.base).toBe(0);
+    expect(s.rows).toEqual([[1, 2], [0, 3], [0, 3], [1, 2]]);
+    expect(s.weights).toEqual([[4, 2], [4, 3], [2, 1], [3, 1]]);
+    const scene = buildScene(weighted, newLayoutState());
+    expect(scene.boxes['edges#0']?.circle).toBe(true);
+    for (let i = 0; i < 4; i++) expect(scene.boxes[`t${i}`], `t${i} is an edge, not a box`).toBeUndefined();
+    const plain = adjacencySpec(flatTupleEvent([['A', 'B'], ['B', 'C'], ['C', 'A']]))[0];
+    expect(plain.weights).toBeUndefined();
+    expect(plain.rows).toEqual([[1, 2], [0, 2], [1, 0]]);
+    const setEdges = adjacencySpec(flatTupleEvent([['A', 'B', 4], ['B', 'C', 2], ['C', 'A', 3]], 'set'))[0];
+    expect(setEdges.labels).toEqual(['A', 'B', 'C']);
+    expect(setEdges.weights).toEqual([[4, 3], [4, 2], [2, 3]]);
+    // Weight first, as Kruskal's tuples write it, is unambiguous once labels name the endpoints.
+    const wFirst = adjacencySpec(flatTupleEvent([[4, 'A', 'B'], [2, 'A', 'C'], [3, 'B', 'D'], [1, 'C', 'D']]))[0];
+    expect(wFirst.labels).toEqual(['A', 'B', 'C', 'D']);
+    expect(wFirst.weights).toEqual([[4, 2], [4, 3], [2, 1], [3, 1]]);
+    expect(adjacencySpec(flatTupleEvent([['A', 'B', 4], ['B', 'C']]))).toHaveLength(0);
+  });
+
+  it('keeps captions apart when two adjacency graphs draw side by side', () => {
+    const heap: TraceEvent['heap'] = {};
+    const add = (id: string) => {
+      const rows: Record<string, string[]> = { A: ['B', 'C'], B: ['D'], C: ['D'], D: [] };
+      const entries = Object.entries(rows).map(([key, ns], i) => {
+        const rid = `${id}r${i}`;
+        heap[rid] = setNode(ns.map((x) => scalar(x)));
+        return [scalar(key), ref(rid)] as [ReturnType<typeof scalar>, { kind: 'ref'; id: string }];
+      });
+      heap[id] = mapNode(entries as unknown as [ReturnType<typeof scalar>, ReturnType<typeof scalar>][]);
+    };
+    add('g1'); add('g2');
+    const e = eventWith(heap, { firstGraph: ref('g1'), secondGraph: ref('g2') });
+    const scene = buildScene(e, newLayoutState());
+    expect(scene.adjGroups).toHaveLength(2);
+    const left = scene.adjGroups!.map((g) => Math.min(...g.vertices.map((id) => scene.boxes[id].x)));
+    const firstCaption = `${scene.adjGroups![0].label}: graph, ${scene.adjGroups![0].vertices.length} vertices`;
+    expect(left[1] - left[0]).toBeGreaterThan(firstCaption.length * 7.2 + 8);
+  });
+
+  it('reads edge rows named to/dest/cost/w, whether a class record or a dict', () => {
+    const heap: TraceEvent['heap'] = {};
+    const edgeRec = (id: string, fields: Record<string, ReturnType<typeof scalar>>) => heapNode({ type: 'Edge', fields });
+    const row = (id: string, ids: string[]) => heapNode({ type: 'list', items: ids.map(ref), length: ids.length });
+    heap['eAB'] = edgeRec('eAB', { to: scalar('B'), cost: scalar(4) });
+    heap['eAC'] = edgeRec('eAC', { dest: scalar('C'), w: scalar(2) });
+    heap['dBD'] = mapNode([[scalar('to'), scalar('D')], [scalar('cost'), scalar(3)]]);
+    heap['eCD'] = edgeRec('eCD', { to: scalar('D'), w: scalar(1) });
+    heap['rA'] = row('rA', ['eAB', 'eAC']);
+    heap['rB'] = row('rB', ['dBD']);
+    heap['rC'] = row('rC', ['eCD']);
+    heap['rD'] = row('rD', []);
+    const entries = [['A', 'rA'], ['B', 'rB'], ['C', 'rC'], ['D', 'rD']].map(([k, id]) => [scalar(k), ref(id)] as [ReturnType<typeof scalar>, { kind: 'ref'; id: string }]);
+    heap['graph'] = mapNode(entries as unknown as [ReturnType<typeof scalar>, ReturnType<typeof scalar>][]);
+    const e = eventWith(heap, { graph: ref('graph') });
+    const s = adjacencySpec(e);
+    expect(s).toHaveLength(1);
+    expect(s[0].labels).toEqual(['A', 'B', 'C', 'D']);
+    expect(s[0].rows).toEqual([[1, 2], [3], [3], []]);
+    expect(s[0].weights).toEqual([[4, 2], [3], [1], []]);
+    const scene = buildScene(e, newLayoutState());
+    for (const id of ['eAB', 'eAC', 'dBD', 'eCD']) expect(scene.boxes[id], `${id} is an edge, not a box`).toBeUndefined();
+    const labels = scene.links.filter((l) => l.from.startsWith('graph#') && l.to.startsWith('graph#')).map((l) => Number(l.label)).sort((a, b) => a - b);
+    expect(labels).toEqual([1, 2, 3, 4]);
+
+    const bad = flatTupleEvent([['A', 'B', 4], ['B', 'C', 2]]);
+    (bad.heap.t0 as { items: ReturnType<typeof scalar>[] }).items = [scalar('A'), scalar('B'), scalar('4')];
+    expect(adjacencySpec(bad)).toHaveLength(0);
+
+    // A row of dict records with unrelated keys stays a plain list instead of becoming edges.
+    const unrelated = eventWith({
+      rA: heapNode({ type: 'list', items: [ref('meta')], length: 1 }),
+      meta: mapNode([[scalar('name'), scalar('B')], [scalar('count'), scalar(1)]]),
+      rB: heapNode({ type: 'list', items: [], length: 0 }),
+      graph: mapNode([[scalar('A'), ref('rA')], [scalar('B'), ref('rB')]] as unknown as [ReturnType<typeof scalar>, ReturnType<typeof scalar>][]),
+    }, { graph: ref('graph') });
+    expect(adjacencySpec(unrelated)).toHaveLength(0);
   });
 });

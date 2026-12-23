@@ -198,48 +198,139 @@ export const isIntScalar = (v: Value) => v.kind === 'scalar' && typeof v.value =
 // A string scalar: Python's str, or any captured scalar whose value is a string. A dict keyed by labels ("A", "B", ...) names
 // its own vertices, so the labels ride through to the circles instead of an index.
 export const isStrScalar = (v: Value) => v.kind === 'scalar' && typeof v.value === 'string';
+// A finite number scalar: edge weights may be ints or floats. Indices still use isIntScalar (bool is not a number).
+interface NumericScalar { kind: 'scalar'; type: string; value: number; truncated?: boolean }
+export const isNumScalar = (v: Value | undefined): v is NumericScalar =>
+  !!v && v.kind === 'scalar' && typeof v.value === 'number' && Number.isFinite(v.value);
 export const ADJ_LIMITS = { vertices: 60, edges: 300 };
-export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][]; labels?: string[] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight); labels: the vertex label per row when the keys name the vertices (string-keyed dict)
+// A neighbour row can be an array/tuple, a set, or a dict (dict-of-dicts: neighbour -> weight).
+const isSetNode = (n: HeapNode | undefined): boolean => !!n && !!n.items && SET_TYPES.includes(n.type) && !n.opaque && !n.freed;
+const isMapNode = (n: HeapNode | undefined): boolean => !!n && !!n.entries && !n.items && !n.fields && !n.opaque && !n.freed;
+const isRowContainer = (n: HeapNode | undefined): boolean => !!n && (isArray(n) || isSetNode(n) || isMapNode(n));
+// Plain scalar rows of equal width 2+ are a matrix, not an adjacency list. Structured rows (pairs, records) do not count:
+// every vertex having two edges must stay a graph.
+const uniformScalarRectangle = (rows: HeapNode[], test: (v: Value) => boolean): boolean => {
+  if (rows.length < 2 || !rows.every((a) => isArray(a) && a.items && a.items.every(test))) return false;
+  const len = rows[0].items!.length;
+  return len > 1 && rows.every((a) => a.items!.length === len);
+};
+
+const EDGE_TARGET_KEYS = ['target', 'to', 'dest', 'destination', 'dst', 'neighbor', 'neighbour', 'node', 'end'];
+const EDGE_WEIGHT_KEYS = ['weight', 'w', 'cost', 'dist', 'distance', 'value'];
+const lowerKey = (s: string) => s.toLowerCase();
+interface EdgePair { to: Value; weight: Value | null }
+interface ParsedAdjRow { to: (number | string)[]; weights?: number[]; weighted: boolean | null }
+
+// Named fields of a record or dict, e.g. Edge(to='B', cost=4) or {'dest': 'B', 'w': 4}.
+function namedFields(t: HeapNode): [string, Value][] | null {
+  if (t.fields) return Object.entries(t.fields);
+  if (t.entries) {
+    if (!t.entries.every(([k]) => isStrScalar(k))) return null;
+    return t.entries.map(([k, v]) => [(k as unknown as { value: string }).value, v]);
+  }
+  return null;
+}
+function fieldNamed(entries: [string, Value][], keys: string[], ok: (v: Value) => boolean = () => true): [string, Value] | undefined {
+  for (const key of keys) {
+    const hit = entries.find(([k, v]) => lowerKey(k) === key && ok(v));
+    if (hit) return hit;
+  }
+  return undefined;
+}
+// References inside a row or edge list that nothing else names: pairs, edge records or edge dicts hidden with the graph.
+function cellRefs(n: HeapNode | undefined, refs: Map<string, number>): string[] {
+  if (!n) return [];
+  const out: string[] = [], add = (v: Value) => { if (v.kind === 'ref' && refs.get(v.id) === 1) out.push(v.id); };
+  (n.items ?? []).forEach(add);
+  (n.entries ?? []).forEach(([k, v]) => { add(k); add(v); });
+  return out;
+}
+
+// One edge cell: a 2-item array/pair, a two-field record, or a dict/record with common field names such as
+// to/dest/target and weight/w/cost. Sets are unordered, so a two-item set is never read as (to, weight).
+function edgePairOf(heap: TraceEvent['heap'], item: Value): EdgePair | null {
+  if (item.kind !== 'ref') return null;
+  const t = heap[item.id];
+  if (!t || t.opaque || t.freed || arrayOmitted(t) > 0) return null;
+  if (t.items) {
+    if (SET_TYPES.includes(t.type) || t.items.length !== 2) return null;
+    return { to: t.items[0], weight: t.items[1] };
+  }
+  const entries = namedFields(t);
+  if (!entries || !entries.length || entries.length > 2) return null;
+  const target = fieldNamed(entries, EDGE_TARGET_KEYS);
+  if (target) {
+    const rest = entries.filter(([k]) => k !== target[0]);
+    if (!rest.length) return { to: target[1], weight: null };
+    return isNumScalar(rest[0][1]) ? { to: target[1], weight: rest[0][1] } : null;
+  }
+  const f = t.fields;
+  if (f) {
+    const a = f['first'] ?? f['0'], b = f['second'] ?? f['1'];
+    if (a && b) return { to: a, weight: b };
+    // A two-field record with arbitrary names still reads positionally as (target, weight).
+    if (entries.length === 2 && isNumScalar(entries[1][1])) return { to: entries[0][1], weight: entries[1][1] };
+    if (entries.length === 1) return { to: entries[0][1], weight: null };
+  }
+  return null;
+}
+
+// Parse one neighbour row as int indexes or string labels. A row is plain scalars, edge pairs/records, a set of either,
+// or a dict mapping neighbour -> weight. An empty row fits either weighted or plain graphs.
+function parseAdjRow(heap: TraceEvent['heap'], a: HeapNode, kind: 'int' | 'str'): ParsedAdjRow | null {
+  if (a.opaque || a.freed || arrayOmitted(a) > 0) return null;
+  const val = (v: Value | undefined): number | string | null => {
+    if (kind === 'int') return isIntScalar(v as Value) ? (v as unknown as { value: number }).value : null;
+    return isStrScalar(v as Value) ? (v as unknown as { value: string }).value : null;
+  };
+  if (isMapNode(a)) {
+    const entries = a.entries ?? [];
+    if (!entries.length) return { to: [], weighted: null };
+    const to: (number | string)[] = [], weights: number[] = [];
+    for (const [k, v] of entries) {
+      const t = val(k);
+      if (t === null || !isNumScalar(v)) return null;
+      to.push(t); weights.push(v.value);
+    }
+    return { to, weights, weighted: true };
+  }
+  if (!isArray(a) && !isSetNode(a)) return null;
+  const items = a.items ?? [];
+  if (!items.length) return { to: [], weighted: null };
+  const pairTo: (number | string)[] = [], pairW: number[] = [];
+  let pairOk = true, sawWeighted = false, sawUnweighted = false;
+  for (const it of items) {
+    const p = edgePairOf(heap, it);
+    if (!p) { pairOk = false; break; }
+    const t = val(p.to);
+    if (t === null) { pairOk = false; break; }
+    if (p.weight === null) sawUnweighted = true;
+    else {
+      if (!isNumScalar(p.weight)) { pairOk = false; break; }
+      sawWeighted = true; pairW.push(p.weight.value);
+    }
+    pairTo.push(t);
+  }
+  if (pairOk && !(sawWeighted && sawUnweighted)) return sawWeighted ? { to: pairTo, weights: pairW, weighted: true } : { to: pairTo, weighted: false };
+  if (items.every((v) => val(v) !== null)) return { to: items.map((v) => val(v)!), weighted: false };
+  return null;
+}
+function rowsMode(rows: ParsedAdjRow[]): 'weighted' | 'plain' | 'mixed' {
+  let weighted = false, plain = false;
+  for (const r of rows) {
+    if (r.weighted === true) weighted = true;
+    else if (r.weighted === false) plain = true;
+  }
+  return weighted && plain ? 'mixed' : weighted ? 'weighted' : 'plain';
+}
+export interface AdjSpec { outer: string; base: 0 | 1; n: number; lists: string[]; rows: number[][]; weights?: number[][]; labels?: string[]; hidden?: string[] }   // rows: raw index values per vertex; weights: the edge weight where the row held (to, weight); labels: the vertex label per row when the keys name the vertices (string-keyed dict); hidden: edge-cell objects hidden with the graph
 export interface AdjGroup { outer: string; label: string; vertices: string[]; base?: 0 | 1; labels?: string[] }   // label: variable names + recorded type, for the group caption
 
-// A row cell that is (to, weight): a pair of ints, as Python's (1, 4) tuple or C++'s std::pair, recorded as a 2-item
-// sequence or a 2-field record. Dijkstra and every weighted adjacency list records this way, and the plain int rule used to
-// refuse the whole structure, so a weighted graph drew nothing at all.
-function weightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: number[]; w: number[] } | null {
-  const out: number[] = [], w: number[] = [];
-  for (const it of a.items ?? []) {
-    if (it.kind !== 'ref') return null;
-    const t = heap[it.id];
-    if (!t) return null;
-    const pair = t.items && t.items.length === 2 ? t.items : t.fields ? [t.fields['first'] ?? t.fields['0'], t.fields['second'] ?? t.fields['1']] : null;
-    if (!pair || !pair[0] || !pair[1] || !isIntScalar(pair[0]) || !isIntScalar(pair[1])) return null;
-    out.push((pair[0] as unknown as { value: number }).value);
-    w.push((pair[1] as unknown as { value: number }).value);
-  }
-  return { to: out, w };
-}
-
-// A row of a string-keyed adjacency list: a list of (label, weight) pairs, recorded as a 2-item tuple (Python) or a 2-field
-// record (C++ std::pair). The label is a string scalar, the weight an int scalar, exactly like weightedRow above.
-function stringWeightedRow(heap: TraceEvent['heap'], a: HeapNode): { to: string[]; w: number[] } | null {
-  const out: string[] = [], w: number[] = [];
-  for (const it of a.items ?? []) {
-    if (it.kind !== 'ref') return null;
-    const t = heap[it.id];
-    if (!t) return null;
-    const pair = t.items && t.items.length === 2 ? t.items : t.fields ? [t.fields['first'] ?? t.fields['0'], t.fields['second'] ?? t.fields['1']] : null;
-    if (!pair || !pair[0] || !pair[1] || !isStrScalar(pair[0]) || !isIntScalar(pair[1])) return null;
-    out.push((pair[0] as unknown as { value: string }).value);
-    w.push((pair[1] as unknown as { value: number }).value);
-  }
-  return { to: out, w };
-}
-
-// A dict keyed by labels whose values are neighbour lists: {"A": [("B", 4), ("C", 2)], "B": [], ...}. The keys name the
-// vertices, so insertion order gives each one an index and the label is carried through to its circle. Every guard the
-// integer form has is kept: rows referenced exactly once, no cut-off row, the uniform-rectangle rejection, the caps, and
-// every target must be one of the keys (a label that is only a target has no row to read its edges from, so the whole
-// candidate is refused rather than drawn with a vertex that is not in the dict). Anything unexpected refuses, as above.
+// A dict keyed by labels whose values are neighbour rows: {"A": [("B", 4), ("C", 2)], "B": [], ...}, or the same
+// shape with sets {"A": {"B", "C"}} or dicts {"A": {"B": 4, "C": 2}} as rows. The keys name the vertices, so insertion
+// order gives each one an index and the label rides through to its circle. Rows are referenced exactly once, cut-off rows
+// are refused, scalar uniform rectangles are refused as matrices, and the caps apply. A label that is only a target gets
+// a vertex with no outgoing row, in first-seen order.
 function stringKeyedAdj(heap: TraceEvent['heap'], n: HeapNode, id: string, refs: Map<string, number>): AdjSpec | null {
   const labels = n.entries!.map(([k]) => (k as { value: string }).value);
   const index = new Map<string, number>();
@@ -248,23 +339,24 @@ function stringKeyedAdj(heap: TraceEvent['heap'], n: HeapNode, id: string, refs:
   const lists: string[] = [];
   for (const [, v] of n.entries!) {
     if (v.kind !== 'ref' || v.id === id || (refs.get(v.id) ?? 0) !== 1) return null;
+    const row = heap[v.id];
+    if (!isRowContainer(row) || arrayOmitted(row) > 0) return null;
     lists.push(v.id);
   }
   if (new Set(lists).size !== lists.length) return null;                            // the same row twice: aliasing we will not hide
   const inners = lists.map((l) => heap[l]);
-  if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) return null;
-  const lens = inners.map((a) => a.items!.length);
-  if (lens.every((l) => l === lens[0]) && lens[0] > 1) return null;                 // uniform rectangle: a matrix, not a graph
-  const weighted = inners.map((a) => stringWeightedRow(heap, a));
-  const allWeighted = weighted.every((w) => w !== null);
-  const plain = allWeighted ? null : inners.map((a) => (a.items!.every(isStrScalar) ? a.items!.map((v) => (v as unknown as { value: string }).value) : null));
-  if (!allWeighted && plain!.some((r) => r === null)) return null;                  // rows of labels, or of (label, weight) pairs
-  const to = allWeighted ? weighted.map((w) => w!.to) : (plain as string[][]);
-  const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
+  const hidden = inners.flatMap((a) => cellRefs(a, refs));
+  if (uniformScalarRectangle(inners, isStrScalar)) return null;                     // plain labels in a uniform rectangle: a table, not a graph
+  const parsed = inners.map((a) => parseAdjRow(heap, a, 'str'));
+  if (parsed.some((p) => p === null)) return null;                                  // rows of labels, pairs, records, sets, or dicts
+  const rowsParsed = parsed as ParsedAdjRow[];
+  const mode = rowsMode(rowsParsed);
+  if (mode === 'mixed') return null;
+  const to = rowsParsed.map((r) => r.to as string[]);
+  const wts = mode === 'plain' ? undefined : rowsParsed.map((r) => r.weights ?? []);
   if (to.reduce((k, r) => k + r.length, 0) > ADJ_LIMITS.edges) return null;
   // A label that is only a target still names a vertex: it has no row of its own, so it is drawn with no outgoing edges.
-  // Refusing the whole graph because one label never appears as a key hid a structure the reader asked for, and the data
-  // says exactly what to draw. The keys keep their insertion order; targets that are not keys follow in first-seen order.
+  // The keys keep their insertion order; targets that are not keys follow in first-seen order.
   for (const r of to) for (const t of r) if (!index.has(t)) { index.set(t, labels.length); labels.push(t); }
   if (index.size > ADJ_LIMITS.vertices) return null;
   const rows: number[][] = to.map((r) => r.map((t) => index.get(t)!));
@@ -272,7 +364,7 @@ function stringKeyedAdj(heap: TraceEvent['heap'], n: HeapNode, id: string, refs:
   for (let i = lists.length; i < index.size; i++) { rows.push([]); outLists.push(`${id}#none${i}`); }
   if (new Set(outLists).size !== outLists.length) return null;
   const weights = wts ? [...wts, ...Array.from({ length: index.size - wts.length }, () => [] as number[])] : undefined;
-  return { outer: id, base: 0, n: index.size, lists: outLists, rows, weights, labels };
+  return { outer: id, base: 0, n: index.size, lists: outLists, rows, weights, labels, hidden };
 }
 
 // The names of the variables that point at a structure, without repeating one. A frame-qualified name (`dijkstra:graph`)
@@ -304,14 +396,16 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (new Set(lists).size !== lists.length) continue;                // the same row twice: aliasing we will not hide
     if (lists.some((l) => (refs.get(l) ?? 0) !== 1)) continue;         // a row is shared: it stays visible, like M6
     const inners = lists.map((l) => heap[l]);
-    if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
-    const lens = inners.map((a) => a.items!.length);
-    if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;     // uniform rectangle 2+ wide: a matrix, not a graph (one index per row is a graph)
-    const weighted = inners.map((a) => weightedRow(heap, a));
-    const allWeighted = weighted.every((w) => w !== null);
-    if (!allWeighted && inners.some((a) => !a.items!.every(isIntScalar))) continue;   // rows of plain ints, or of (to, weight) pairs
-    const rows = allWeighted ? weighted.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
-    const wts = allWeighted ? weighted.map((w) => w!.w) : undefined;
+    const hidden = inners.flatMap((a) => cellRefs(a, refs));
+    if (inners.some((a) => !a || !isRowContainer(a) || arrayOmitted(a) > 0)) continue;
+    if (uniformScalarRectangle(inners, isIntScalar)) continue;        // uniform numeric rectangle 2+ wide: a matrix, not a graph
+    const parsed = inners.map((a) => parseAdjRow(heap, a, 'int'));
+    if (parsed.some((p) => p === null)) continue;
+    const parsedRows = parsed as ParsedAdjRow[];
+    const mode = rowsMode(parsedRows);
+    if (mode === 'mixed') continue;
+    const rows = parsedRows.map((r) => r.to as number[]);
+    const wts = mode === 'plain' ? undefined : parsedRows.map((r) => r.weights ?? []);
     const vals = rows.flat(), edgeCount = vals.length;
     if (edgeCount > ADJ_LIMITS.edges) continue;
     const kb = known?.get(id);
@@ -323,7 +417,7 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     else if (vals.every((v) => v >= 0 && v < cnt)) base = 0;
     else if (vals.every((v) => v >= 1 && v <= cnt) && Math.max(...vals) === cnt) base = 1;
     else continue;
-    out.push({ outer: id, base, n: cnt, lists, rows, weights: wts });
+    out.push({ outer: id, base, n: cnt, lists, rows, weights: wts, hidden });
   }
   // The same graph held as a mapping: a dict whose keys are the consecutive integers base..base+n-1 and whose values are
   // arrays of ints (Python {0: [1, 2], 1: [3], ...}). Recorded as entries, so no tracer change. The same strict rules as
@@ -351,18 +445,20 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     }
     if (bad || new Set(lists).size !== lists.length) continue;
     const inners = lists.map((l) => heap[l]);
-    if (inners.some((a) => !a || !isArray(a) || !a.items || arrayOmitted(a) > 0)) continue;
-    const lens = inners.map((a) => a.items!.length);
-    if (lens.every((l) => l === lens[0]) && lens[0] > 1) continue;             // uniform rectangle: a matrix, not a graph
-    const weightedDict = inners.map((a) => weightedRow(heap, a));
-    const allWeightedDict = weightedDict.every((w) => w !== null);
-    if (!allWeightedDict && inners.some((a) => !a.items!.every(isIntScalar))) continue;
-    const rows = allWeightedDict ? weightedDict.map((w) => w!.to) : inners.map((a) => a.items!.map((v) => (v as { value: number }).value));
-    const wtsDict = allWeightedDict ? weightedDict.map((w) => w!.w) : undefined;
+    const hidden = inners.flatMap((a) => cellRefs(a, refs));
+    if (inners.some((a) => !a || !isRowContainer(a) || arrayOmitted(a) > 0)) continue;
+    if (uniformScalarRectangle(inners, isIntScalar)) continue;             // uniform numeric rectangle: a matrix, not a graph
+    const parsed = inners.map((a) => parseAdjRow(heap, a, 'int'));
+    if (parsed.some((p) => p === null)) continue;
+    const parsedRows = parsed as ParsedAdjRow[];
+    const mode = rowsMode(parsedRows);
+    if (mode === 'mixed') continue;
+    const rows = parsedRows.map((r) => r.to as number[]);
+    const wtsDict = mode === 'plain' ? undefined : parsedRows.map((r) => r.weights ?? []);
     const vals = rows.flat(), edgeCount = vals.length;
     if (edgeCount > ADJ_LIMITS.edges) continue;
     if (!vals.every((v) => v >= base && v < base + cnt)) continue;
-    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows, weights: wtsDict });
+    out.push({ outer: id, base: base as 0 | 1, n: cnt, lists, rows, weights: wtsDict, hidden });
   }
   // The third shape an adjacency list takes: an array of chain heads (C++ `Edge* adj[n]` with `struct Edge { int to; Edge* next; }`).
   // Each array index is a vertex, each `to` along its chain is an out-edge. Without this the chains draw as linked boxes and the
@@ -413,77 +509,120 @@ export function adjacencySpec(event: TraceEvent, known?: Map<string, 0 | 1>): Ad
     if (base === undefined) continue;
     out.push({ outer: id, base, n: cnt, lists: heads.map((h) => h ?? `${id}#none`), rows });
   }
-  // An edge list with no adjacency structure at all: [(0, 1), (0, 2), ...] or weighted [(4, 0, 1), ...] as Kruskal writes it.
-  // Read directly as an undirected graph: each pair is an edge, and the vertex set is the indexes it mentions. Strict, so a
-  // list of points or coordinates is not mistaken for a graph: every item must be the same 2- or 3-int shape, the indexes
-  // must fill 0..n-1 with no gaps (or 1..n), there must be at least two edges, and at least n-1 of them.
+  // An edge list with no adjacency structure at all: [(0, 1), (0, 2), ...] or weighted [(4, 0, 1), ...] as Kruskal writes
+  // it, and the same shapes with label strings [('A', 'B', 4), ...] (or a set of such tuples). Read directly as an
+  // undirected graph: each tuple is an edge, and the vertex set is the indexes or labels it mentions. Strict, so a list
+  // of points or coordinates is not mistaken for a graph: every item must be the same 2- or 3-value shape, indexes fill
+  // 0..n-1 with no gaps (or 1..n), there must be at least two edges, and at least n-1 of them.
   for (const id of Object.keys(heap)) {
     const arr = heap[id];
-    if (!isArray(arr) || !arr.items || arrayOmitted(arr) > 0) continue;
+    if (!(isArray(arr) || isSetNode(arr)) || !arr.items || arrayOmitted(arr) > 0) continue;
     if (arr.items.length < 2 || arr.items.length > ADJ_LIMITS.edges) continue;
-    const shapes: number[] = [];
-    const triples: [number, number, number][] = [], pairs: [number, number][] = [];
+    const shapes: number[] = [], rowsVals: Value[][] = [];
     let ok = true;
     for (const it of arr.items) {
       if (it.kind !== 'ref') { ok = false; break; }
       const t = heap[it.id];
       const items = t?.items;
-      if (!items || (items.length !== 2 && items.length !== 3) || !items.every(isIntScalar)) { ok = false; break; }
+      if (!t || !items || (items.length !== 2 && items.length !== 3)) { ok = false; break; }
       // A tuple or pair, never a row of an array: a matrix is a grid of rows, not a list of edges, and reading its rows as
       // (w, u, v) triples would draw a graph where the reader asked for a grid.
       if (!['tuple', 'pair', 'std::pair', 'std::tuple'].includes(t.type) && !t.fields) { ok = false; break; }
-      const v = items.map((x) => (x as unknown as { value: number }).value);
+      if (items.length === 2) {
+        if (!(items.every(isIntScalar) || items.every(isStrScalar))) { ok = false; break; }
+      } else {
+        const nums = items.every(isNumScalar) && items.filter(isIntScalar).length >= 2;
+        const labels = items.filter(isStrScalar).length === 2 && items.filter(isNumScalar).length === 1 && items.every((v) => isStrScalar(v) || isNumScalar(v));
+        if (!nums && !labels) { ok = false; break; }
+      }
       shapes.push(items.length);
-      if (v.length === 2) pairs.push([v[0], v[1]]); else triples.push([v[0], v[1], v[2]]);
+      rowsVals.push(items);
     }
     if (!ok || new Set(shapes).size !== 1) continue;
-    // A 3-int row is (weight, u, v) as Kruskal writes it, or (u, v, weight) as a program that keeps the weight last
-    // writes it, and the recording does not say which. Both readings are tried and the one whose two index columns fill
-    // 0..n-1 with no gap wins. When both fit, or neither does, the list is refused rather than guessed at: a wrong
-    // reading draws a plausible graph over the wrong vertices, which is worse than drawing nothing.
-    const readings: { edges: [number, number][]; weights?: number[] }[] = [];
-    if (shapes[0] === 2) readings.push({ edges: pairs.map(([u, v]) => [u, v]) });
-    else {
-      readings.push({ edges: triples.map(([, u, v]) => [u, v]), weights: triples.map(([w]) => w) });      // (weight, u, v)
-      readings.push({ edges: triples.map(([u, v]) => [u, v]), weights: triples.map(([, , w]) => w) });      // (u, v, weight)
+    const hidden = cellRefs(arr, refs);
+    const pairRows = shapes[0] === 2;
+    const indexReadable = rowsVals.every((v) => pairRows ? v.every(isIntScalar)
+      : (isNumScalar(v[0]) && isIntScalar(v[1]) && isIntScalar(v[2])) || (isIntScalar(v[0]) && isIntScalar(v[1]) && isNumScalar(v[2])));
+    const labelReadable = rowsVals.every((v) => pairRows ? v.every(isStrScalar)
+      : v.filter(isStrScalar).length === 2 && v.filter(isNumScalar).length === 1 && v.every((x) => isStrScalar(x) || isNumScalar(x)));
+    if (!indexReadable && !labelReadable) continue;
+    if (indexReadable) {
+      // A 3-int row is (weight, u, v) as Kruskal writes it, or (u, v, weight) as a program that keeps the weight last
+      // writes it, and the recording does not say which. Both readings are tried and the one whose two index columns fill
+      // 0..n-1 with no gap wins. When both fit, or neither does, the list is refused rather than guessed at.
+      const readings: { edges: [number, number][]; weights?: number[] }[] = [];
+      const nv = (v: Value) => (v as unknown as { value: number }).value;
+      if (pairRows) readings.push({ edges: rowsVals.map((v) => [nv(v[0]), nv(v[1])]) });
+      else {
+        if (rowsVals.every((v) => isNumScalar(v[0]) && isIntScalar(v[1]) && isIntScalar(v[2])))
+          readings.push({ edges: rowsVals.map((v) => [nv(v[1]), nv(v[2])]), weights: rowsVals.map((v) => nv(v[0])) });      // (weight, u, v)
+        if (rowsVals.every((v) => isIntScalar(v[0]) && isIntScalar(v[1]) && isNumScalar(v[2])))
+          readings.push({ edges: rowsVals.map((v) => [nv(v[0]), nv(v[1])]), weights: rowsVals.map((v) => nv(v[2])) });      // (u, v, weight)
+      }
+      type Fit = { edges: [number, number][]; weights?: number[]; lo: number; cnt: number };
+      const fits = readings.map((r): Fit | null => {
+        const idx = r.edges.flat(), lo = Math.min(...idx), hi = Math.max(...idx), cnt = hi - lo + 1;
+        const good = (lo === 0 || lo === 1)                                     // indexes start at 0 or 1, nothing else
+          && cnt >= 2 && cnt <= ADJ_LIMITS.vertices
+          && new Set(idx).size === cnt                                          // a gap means it is not a vertex set
+          && r.edges.length >= cnt - 1;                                         // fewer edges than a spanning tree: not a graph
+        return good ? { edges: r.edges, weights: r.weights, lo, cnt } : null;
+      }).filter((r): r is Fit => r !== null);
+      if (!fits.length) continue;
+      // Both readings can fit: Kruskal's [(1, 0, 1), (2, 0, 2), ...] reads as a 4-vertex graph with weights first and as a
+      // 5-vertex graph with weights last, and a (u, v, w) list whose weights are 1..4 does the same in reverse. The weight
+      // column is what inflates the vertex count in the wrong reading, so the reading that needs fewer vertices wins; when
+      // the counts are equal the data really does not say, and the list is refused rather than guessed at.
+      const fewest = Math.min(...fits.map((f) => f.cnt));
+      const best = fits.filter((f) => f.cnt === fewest);
+      if (best.length !== 1) continue;
+      const chosen = best[0];
+      const rows: number[][] = Array.from({ length: chosen.cnt }, () => []);
+      const ws: number[][] = Array.from({ length: chosen.cnt }, () => []);
+      // A self-loop (an edge from a vertex to itself, or a Kruskal row that reads as one) is dropped, not fatal: refusing
+      // the whole list drew nothing at all for a program that is otherwise a graph.
+      const addEdge = (u: number, v: number, w?: number) => {
+        const a = u - chosen.lo, b = v - chosen.lo;
+        if (a === b) return true;
+        if (a < 0 || b < 0 || a >= chosen.cnt || b >= chosen.cnt) return false;
+        rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
+        if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
+        return true;
+      };
+      let bad = false;
+      for (let i = 0; i < chosen.edges.length && !bad; i++) {
+        const [u, v] = chosen.edges[i];
+        if (!addEdge(u, v, chosen.weights ? chosen.weights[i] : undefined)) bad = true;
+      }
+      if (bad) continue;
+      if (rows.flat().length > ADJ_LIMITS.edges * 2) continue;
+      out.push({ outer: id, base: chosen.lo as 0 | 1, n: chosen.cnt, lists: Array.from({ length: chosen.cnt }, (_, i) => `${id}#edge${i}`), rows, weights: chosen.weights ? ws : undefined, hidden });
+      continue;
     }
-    type Fit = { edges: [number, number][]; weights?: number[]; lo: number; cnt: number };
-    const fits = readings.map((r): Fit | null => {
-      const idx = r.edges.flat(), lo = Math.min(...idx), hi = Math.max(...idx), cnt = hi - lo + 1;
-      const good = (lo === 0 || lo === 1)                                     // indexes start at 0 or 1, nothing else
-        && cnt >= 2 && cnt <= ADJ_LIMITS.vertices
-        && new Set(idx).size === cnt                                          // a gap means it is not a vertex set
-        && r.edges.length >= cnt - 1;                                         // fewer edges than a spanning tree: not a graph
-      return good ? { edges: r.edges, weights: r.weights, lo, cnt } : null;
-    }).filter((r): r is Fit => r !== null);
-    // Both readings can fit: Kruskal's [(1, 0, 1), (2, 0, 2), ...] reads as a 4-vertex graph with weights first and as a
-    // 5-vertex graph with weights last, and a (u, v, w) list whose weights are 1..4 does the same in reverse. The weight
-    // column is what inflates the vertex count in the wrong reading, so the reading that needs fewer vertices wins; when
-    // the counts are equal the data really does not say, and the list is refused rather than guessed at.
-    const fewest = Math.min(...fits.map((f) => f.cnt));
-    const best = fits.filter((f) => f.cnt === fewest);
-    if (best.length !== 1) continue;
-    const chosen = best[0];
-    const rows: number[][] = Array.from({ length: chosen.cnt }, () => []);
-    const ws: number[][] = Array.from({ length: chosen.cnt }, () => []);
-    // A self-loop (an edge from a vertex to itself, or a Kruskal row that reads as one) is dropped, not fatal: refusing
-    // the whole list drew nothing at all for a program that is otherwise a graph.
-    const addEdge = (u: number, v: number, w?: number) => {
-      const a = u - chosen.lo, b = v - chosen.lo;
-      if (a === b) return true;
-      if (a < 0 || b < 0 || a >= chosen.cnt || b >= chosen.cnt) return false;
-      rows[a].push(b); rows[b].push(a);                                      // undirected: both directions, drawn with heads at both ends
-      if (w !== undefined) { ws[a].push(w); ws[b].push(w); }
-      return true;
-    };
-    let bad = false;
-    for (let i = 0; i < chosen.edges.length && !bad; i++) {
-      const [u, v] = chosen.edges[i];
-      if (!addEdge(u, v, chosen.weights ? chosen.weights[i] : undefined)) bad = true;
+    // Label strings name the vertices in first-seen order; 3-tuples carry the weight in whichever position is numeric.
+    const sv = (v: Value) => (v as unknown as { value: string }).value;
+    const nv = (v: Value) => (v as unknown as { value: number }).value;
+    const edges: [string, string][] = [], ws: number[] = [];
+    for (const v of rowsVals) {
+      if (pairRows) edges.push([sv(v[0]), sv(v[1])]);
+      else {
+        const wi = v.findIndex(isNumScalar), ends = v.filter((_, i) => i !== wi);
+        edges.push([sv(ends[0]), sv(ends[1])]); ws.push(nv(v[wi]));
+      }
     }
-    if (bad) continue;
+    const labels: string[] = [], index = new Map<string, number>();
+    for (const [u, v] of edges) for (const s of [u, v]) if (!index.has(s)) { index.set(s, labels.length); labels.push(s); }
+    if (labels.length < 2 || labels.length > ADJ_LIMITS.vertices || edges.length < labels.length - 1) continue;
+    const rows: number[][] = Array.from({ length: labels.length }, () => []);
+    const weights: number[][] | undefined = pairRows ? undefined : Array.from({ length: labels.length }, () => []);
+    edges.forEach(([u, v], i) => {
+      const a = index.get(u)!, b = index.get(v)!;
+      if (a === b) return;                                                     // self-loop: dropped, like the index form
+      rows[a].push(b); rows[b].push(a);
+      if (weights) { weights[a].push(ws[i]); weights[b].push(ws[i]); }
+    });
     if (rows.flat().length > ADJ_LIMITS.edges * 2) continue;
-    out.push({ outer: id, base: chosen.lo as 0 | 1, n: chosen.cnt, lists: Array.from({ length: chosen.cnt }, (_, i) => `${id}#edge${i}`), rows, weights: chosen.weights ? ws : undefined });
+    out.push({ outer: id, base: 0, n: labels.length, lists: Array.from({ length: labels.length }, (_, i) => `${id}#edge${i}`), rows, weights, labels, hidden });
   }
   return out;
 }
@@ -592,13 +731,14 @@ export function graphReadingOf(a: AmbiguousSpec): AdjSpec {
 }
 
 // ---- M6 graph mode -------------------------------------------------------------------------------------------------
-// A type is drawn as graph vertices when one of its fields holds a neighbour list: a list/array that only this one field
-// points at and whose items are all objects of the same type (or null). Node.neighbors, Node.children, vector<Node*> adj.
-// An edge list whose items are edge records (Edge(target, weight)) is the same graph: Node.edges with Edge.target -> Node
-// and a numeric weight. The list and its edge records are then not drawn as boxes: they become weighted edges. They stay
-// in the Heap panel, the vertex's tooltip names the list, and a variable that points at the list gets its name pill on the
-// owning vertex. A list that two objects share is never hidden (the type then keeps the plain array/card view). Items the
-// recording cut off are counted on the vertex, never dropped silently.
+// A type is drawn as graph vertices when one of its fields holds a neighbour container: an array/list, a set, or a dict.
+// The container must be referenced only by that one field, and its items/keys must point at objects of the same type
+// (or null), or be labels that name one. Node.neighbors, Node.adj, a set of Node refs and a dict {neighbor: weight} all
+// count. An edge list whose items are edge records (Edge(target, weight), or common names such as to/cost, dest/w) is
+// the same graph; the target may be a vertex pointer or a label scalar. Containers and edge records become weighted
+// edges and are not drawn as boxes. They stay in the Heap panel, the vertex's tooltip names the list, and a variable
+// that points at the list gets its name pill on the owning vertex. A container that two objects share is never hidden
+// (the type then keeps the plain view). Items the recording cut off are counted on the vertex, never dropped silently.
 export interface EdgeRecordShape { targetField: string; weightField: string | null }
 export interface EdgeRecordList extends EdgeRecordShape { field: string }
 export interface GraphSpec {
@@ -607,49 +747,111 @@ export interface GraphSpec {
   edgeFields: Map<string, string[]>;
   edgeLists: Map<string, EdgeRecordList[]>;   // per vertex type: which list fields hold edge records, and how to read one
   hidden: ReadonlySet<string>;                // edge records drawn as edges, not as cards
+  labelTargets: Map<string, Map<string, string>>; // per vertex type: scalar label/key -> vertex id (for Edge(to='B') shapes)
 }
 // Back pointers hold search state, not graph links: Dijkstra's parent, a chain's prev.
 export const BACK_POINTERS = new Set(['parent', 'prev', 'up', 'father', 'back', 'owner', 'pred']);
 const sameShape = (a: EdgeRecordShape, b: EdgeRecordShape) => a.targetField === b.targetField && a.weightField === b.weightField;
-// An edge record holds one pointer to a vertex and an optional numeric weight: Edge(target, weight).
-function edgeRecordShape(e: HeapNode, heap: Record<string, HeapNode>, vertexType: string): EdgeRecordShape | null {
-  if (!isRecord(e)) return null;
-  const fields = Object.entries(e.fields ?? {});
-  if (fields.length < 1 || fields.length > 2) return null;
-  const targets = fields.filter(([, v]) => v.kind === 'ref' && !!heap[v.id] && isRecord(heap[v.id]) && heap[v.id].type === vertexType);
-  if (targets.length !== 1) return null;
-  const rest = fields.filter(([k]) => k !== targets[0][0]);
-  if (!rest.length) return { targetField: targets[0][0], weightField: null };
+const GRAPH_LABEL_FIELDS = ['name', 'label', 'id', 'key', 'index', 'value', 'val', 'data'];
+const GRAPH_NEIGHBOR_FIELD = /^(neighbors?|neighbours?|adj|adjacency|edges?|friends?|connections?|links?|children|kids|out)(_?(set|list|map|dict))?$/i;
+// Scalar label of a vertex field (a name, an id, an index). Bool and null are never labels.
+const scalarLabel = (v: Value): string | null => {
+  if (v.kind !== 'scalar') return null;
+  if (typeof v.value === 'string') return `s:${v.value}`;
+  if (typeof v.value === 'number' && Number.isFinite(v.value)) return `n:${v.value}`;
+  return null;
+};
+// Per type, map each scalar identity field to its record. Duplicate labels are dropped (ambiguous), never guessed.
+function labelTargetsOf(heap: Record<string, HeapNode>): Map<string, Map<string, string>> {
+  const out = new Map<string, Map<string, string>>();
+  for (const [id, n] of Object.entries(heap)) {
+    if (!isRecord(n)) continue;
+    for (const f of GRAPH_LABEL_FIELDS) {
+      const v = n.fields?.[f], key = v ? scalarLabel(v) : null;
+      if (!key) continue;
+      const m = out.get(n.type) ?? out.set(n.type, new Map()).get(n.type)!;
+      const prev = m.get(key);
+      if (prev === undefined) m.set(key, id);
+      else if (prev !== id) m.set(key, '');
+    }
+  }
+  for (const m of out.values()) for (const [k, v] of m) if (!v) m.delete(k);
+  return out;
+}
+// An edge record holds one pointer or label to a vertex and an optional numeric weight: Edge(target, weight),
+// Edge(to, cost), Edge(dest, w), namedtuple('Edge', 'to cost'), ...
+function edgeRecordShape(e: HeapNode, heap: Record<string, HeapNode>, vertexType: string, labels?: Map<string, string>): EdgeRecordShape | null {
+  if (!e || e.opaque || e.freed || arrayOmitted(e) > 0) return null;
+  const fields = namedFields(e);
+  if (!fields || fields.length < 1 || fields.length > 2) return null;
+  const isVertexRef = (v: Value) => v.kind === 'ref' && !!heap[v.id] && isRecord(heap[v.id]) && heap[v.id].type === vertexType;
+  const labelId = (v: Value) => { const k = scalarLabel(v); return k && labels ? labels.get(k) ?? null : null; };
+  const refTargets = fields.filter(([, v]) => isVertexRef(v));
+  if (refTargets.length > 1) return null;
+  if (refTargets.length === 1) {
+    const targetK = refTargets[0][0], rest = fields.filter(([k]) => k !== targetK);
+    if (!rest.length) return { targetField: targetK, weightField: null };
+    if (rest.length !== 1 || !isNumScalar(rest[0][1])) return null;
+    return { targetField: targetK, weightField: rest[0][0] };
+  }
+  // No pointer target: a scalar label or index that names another vertex, e.g. Edge(to='B', cost=4).
+  let target = fieldNamed(fields, EDGE_TARGET_KEYS, (v) => !!labelId(v));
+  if (!target) {
+    const candidates = fields.filter(([k, v]) => !EDGE_WEIGHT_KEYS.includes(lowerKey(k)) && labelId(v));
+    if (candidates.length === 1) target = candidates[0];
+  }
+  if (!target) return null;
+  const rest = fields.filter(([k]) => k !== target[0]);
+  if (!rest.length) return { targetField: target[0], weightField: null };
   const [wk, wv] = rest[0];
-  if (wv.kind !== 'scalar' || typeof wv.value !== 'number' || !Number.isFinite(wv.value)) return null;
-  return { targetField: targets[0][0], weightField: wk };
+  return isNumScalar(wv) ? { targetField: target[0], weightField: wk } : null;
 }
 export function graphSpec(event: TraceEvent, known?: Map<string, string[]>): GraphSpec {
   const heap = event.heap, refs = new Map<string, number>(), bump = (v: Value) => { if (v.kind === 'ref') refs.set(v.id, (refs.get(v.id) ?? 0) + 1); };
   for (const n of Object.values(heap)) { Object.values(n.fields ?? {}).forEach(bump); (n.items ?? []).forEach(bump); (n.entries ?? []).forEach(([k, v]) => { bump(k); bump(v); }); }
+  const labelTargets = labelTargetsOf(heap);
   const cand = new Map<string, { ok: boolean; any: boolean; arrs: [string, string][]; type: string; field: string;
     mode?: 'neighbor' | 'edges'; shape?: EdgeRecordShape; edgeIds: string[] }>();
   for (const nid of Object.keys(heap)) {
     const n = heap[nid];
     if (!isRecord(n)) continue;
+    const labels = labelTargets.get(n.type);
+    const labelId = (v: Value) => { const k = scalarLabel(v); return k && labels ? labels.get(k) ?? null : null; };
     for (const [k, v] of Object.entries(n.fields!)) {
-      if (v.kind !== 'ref' || !heap[v.id] || !isArray(heap[v.id])) continue;
-      const arr = heap[v.id], key = `${n.type}\u0000${k}`, c = cand.get(key) ?? cand.set(key, { ok: true, any: false, arrs: [], type: n.type, field: k, edgeIds: [] }).get(key)!;
-      const items = arr.items ?? [];
+      if (v.kind !== 'ref' || !heap[v.id] || !isRowContainer(heap[v.id])) continue;
+      const container = heap[v.id], key = `${n.type}\u0000${k}`;
+      const c = cand.get(key) ?? cand.set(key, { ok: true, any: false, arrs: [], type: n.type, field: k, edgeIds: [] }).get(key)!;
       let mode: 'neighbor' | 'edges' | undefined, shape: EdgeRecordShape | undefined, ok = refs.get(v.id) === 1;
       const edgeIds: string[] = [];
-      for (const x of items) {
-        if ((x.kind === 'scalar' && x.value === null) || x.kind === 'truncated') continue;
-        if (x.kind !== 'ref') { ok = false; break; }
-        const xn = heap[x.id];
-        if (!xn || !isRecord(xn)) { ok = false; break; }
-        if (xn.type === n.type) {
-          if (mode === 'edges') { ok = false; break; }
-          mode = 'neighbor';
-        } else {
-          const s = edgeRecordShape(xn, heap, n.type);
-          if (!s || mode === 'neighbor' || (shape && !sameShape(shape, s))) { ok = false; break; }
-          mode = 'edges'; shape = s; edgeIds.push(x.id);
+      const graphField = GRAPH_NEIGHBOR_FIELD.test(k);
+      if (isMapNode(container)) {
+        const entries = container.entries ?? [];
+        for (const [ek, ev] of entries) {
+          if (ek.kind === 'truncated' || ev.kind === 'truncated') { ok = false; break; }
+          const targetOk = (ek.kind === 'ref' && !!heap[ek.id] && isRecord(heap[ek.id]) && heap[ek.id].type === n.type)
+            || (graphField && !!labelId(ek));
+          if (!targetOk || !(isNumScalar(ev) || (ev.kind === 'scalar' && ev.value === null))) { ok = false; break; }
+        }
+        if (ok && entries.length) mode = 'neighbor';                        // {neighbor: weight}; a dict field has no edge records
+      } else {
+        for (const x of container.items ?? []) {
+          if ((x.kind === 'scalar' && x.value === null) || x.kind === 'truncated') continue;
+          if (x.kind === 'scalar') {                                       // a set/list of labels on a graph-like field
+            if (!graphField || !labelId(x) || mode === 'edges') { ok = false; break; }
+            mode = 'neighbor';
+            continue;
+          }
+          if (x.kind !== 'ref') { ok = false; break; }
+          const xn = heap[x.id];
+          if (!xn || (!isRecord(xn) && !isMapNode(xn))) { ok = false; break; }
+          if (xn.type === n.type) {
+            if (mode === 'edges') { ok = false; break; }
+            mode = 'neighbor';
+          } else {
+            const s = edgeRecordShape(xn, heap, n.type, labels);
+            if (!s || mode === 'neighbor' || (shape && !sameShape(shape, s))) { ok = false; break; }
+            mode = 'edges'; shape = s; edgeIds.push(x.id);
+          }
         }
       }
       if (ok) {
@@ -678,7 +880,7 @@ export function graphSpec(event: TraceEvent, known?: Map<string, string[]>): Gra
   // A type that is a graph later in the trace is a vertex from the start (its lists are still empty, or not assigned yet), unless one of its lists is shared or mixed now.
   if (known) for (const [type, fields] of known) if (!edgeFields.has(type) && ![...cand.values()].some((c) => c.type === type && !c.ok)) edgeFields.set(type, fields);
   const vertices = Object.keys(heap).filter((id) => isRecord(heap[id]) && edgeFields.has(heap[id].type));
-  return { vertices, collapsed, edgeFields, edgeLists, hidden };
+  return { vertices, collapsed, edgeFields, edgeLists, hidden, labelTargets };
 }
 const VERTEX = { w: 116, minH: 56, gapX: 44, gapY: 64 };
 const VERTEX_MAIN = ['value', 'val', 'data', 'key', 'name', 'label', 'id'];
@@ -703,24 +905,45 @@ export function vertexCutOff(heap: Record<string, HeapNode>, id: string, spec: G
 }
 export const vertexHeight = (node: HeapNode, cut = 0) => { const d = vertexDisplay(node); return Math.max(VERTEX.minH, 30 + (d.rest.length + (d.more > 0 ? 1 : 0) + (cut > 0 ? 1 : 0)) * 13); };
 export interface VertexEdge { to: string; weight?: string }
-// Edges of one vertex, in field order: neighbour-list items first-to-last, then direct pointer fields to other vertices.
-// An edge-record list reads its target field and carries its weight; a back pointer (parent, prev) is state, not an edge.
+// Edges of one vertex, in field order: neighbour-container entries first-to-last, then direct pointer fields to other
+// vertices. Lists, sets and dicts are read; edge records use their target/weight fields; a back pointer (parent, prev)
+// is state, not an edge. Scalar targets (labels or indexes) resolve through spec.labelTargets.
 export function vertexEdgeEntries(heap: Record<string, HeapNode>, id: string, spec: GraphSpec): VertexEdge[] {
   const n = heap[id], out: VertexEdge[] = [], listFields = new Set(spec.edgeFields.get(n.type) ?? []), vs = new Set(spec.vertices);
   const rules = new Map((spec.edgeLists.get(n.type) ?? []).map((r) => [r.field, r]));
+  const labels = spec.labelTargets.get(n.type);
+  const byLabel = (v: Value) => { const k = scalarLabel(v), t = k ? labels?.get(k) : undefined; return t && vs.has(t) ? t : null; };
+  const weightOf = (v: Value | undefined) => isNumScalar(v) ? String(v.value) : undefined;
+  const fieldValue = (en: HeapNode, name: string): Value | undefined => {
+    if (en.fields && Object.hasOwn(en.fields, name)) return en.fields[name];
+    if (en.entries) for (const [ek, ev] of en.entries) if (isStrScalar(ek) && (ek as unknown as { value: string }).value === name) return ev;
+    return undefined;
+  };
   for (const [k, v] of Object.entries(n.fields ?? {})) {
     if (v.kind !== 'ref') continue;
     if (listFields.has(k)) {
       const arr = heap[v.id], rule = rules.get(k);
-      if (!arr?.items) continue;
-      for (const x of arr.items) {
-        if (x.kind !== 'ref') continue;
-        if (!rule) { if (vs.has(x.id)) out.push({ to: x.id }); continue; }
-        const en = heap[x.id];
-        if (!en) continue;
-        const tv = en.fields?.[rule.targetField], wv = rule.weightField ? en.fields?.[rule.weightField] : undefined;
-        if (!tv || tv.kind !== 'ref' || !vs.has(tv.id)) continue;
-        out.push({ to: tv.id, weight: wv && wv.kind === 'scalar' && typeof wv.value === 'number' ? String(wv.value) : undefined });
+      if (!arr) continue;
+      if (arr.entries) {                                               // a dict field: neighbour key -> weight (or null)
+        for (const [ek, ev] of arr.entries) {
+          const to = ek.kind === 'ref' && vs.has(ek.id) ? ek.id : byLabel(ek);
+          if (to) out.push({ to, weight: weightOf(ev) });
+        }
+        continue;
+      }
+      for (const x of arr.items ?? []) {
+        if (x.kind === 'ref') {
+          if (!rule) { if (vs.has(x.id)) out.push({ to: x.id }); continue; }
+          const en = heap[x.id];
+          if (!en) continue;
+          const tv = fieldValue(en, rule.targetField);
+          const to = tv && tv.kind === 'ref' && vs.has(tv.id) ? tv.id : tv ? byLabel(tv) : null;
+          if (!to) continue;
+          out.push({ to, weight: weightOf(rule.weightField ? fieldValue(en, rule.weightField) : undefined) });
+        } else if (x.kind === 'scalar') {
+          const to = byLabel(x);
+          if (to) out.push({ to });
+        }
       }
     } else if (!BACK_POINTERS.has(k) && vs.has(v.id)) out.push({ to: v.id });
   }
@@ -821,7 +1044,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   const ambiguous = ambiguousSpec(event);
   const forced = ambiguous.filter((a) => state.graphAs?.has(a.outer)), forcedIds = new Set(forced.map((a) => a.outer));
   const adjSpecs = [...forced.map(graphReadingOf), ...adjacencySpec(event, state.adjOf).filter((s) => !forcedIds.has(s.outer))];
-  const adjHidden = new Set(adjSpecs.flatMap((a) => [a.outer, ...a.lists]));
+  const adjHidden = new Set(adjSpecs.flatMap((a) => [a.outer, ...a.lists, ...(a.hidden ?? [])]));
   const adjNameOf = new Map(adjSpecs.map((a) => [a.outer, [] as string[]]));
   const matSpecs = matrixSpec(event, adjHidden, state.matOf), matOf = new Map(matSpecs.map((m) => [m.outer, m]));
   // Rows a variable also names stay out of matHidden: they are drawn as their own box, with an arrow into their row.
@@ -1066,10 +1289,19 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     // A flat plan is as tall as its widest layer, not as deep as its longest path.
     const heights = plans.map((p) => (p.flat ? Math.max(1, ...[...p.pos.values()].map((q) => q.r)) * rowTall + CIRCLE : p.depth * rowTall + CIRCLE) + GEOM.belowH / 2);
     const widths = plans.map((p) => (p.flat ? p.depth * colPitch : (Math.max(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot) + CIRCLE);
+    // A caption starts at the leftmost vertex and is often wider than the circles below it, so each side-by-side block
+    // takes the wider of its graph and its caption. Without this the second caption started under the first.
+    const blocks = widths.map((w, i) => {
+      const p = plans[i];
+      const capLabel = `${adjNames(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
+      const capW = `${capLabel}: graph, ${p.vids.length} vertices`.length * 7.2 + 8;
+      const left = p.flat ? 0 : Math.max(0, (Math.min(...p.vids.map((v) => p.pos.get(v)!.x)) - p.origin) * slot);
+      return Math.max(w, left + capW);
+    });
     // Two graphs side by side, not stacked: Kruskal draws the edge list and the forest it builds, and stacking them made
     // one tall narrow picture that had to shrink to 57%. Beside each other they keep their size. They only stack when
     // the row would be wider than the canvas has room for.
-    const sideBySide = plans.length > 1 && widths.reduce((a, b) => a + b, 0) + 24 * (plans.length - 1) <= 1000;
+    const sideBySide = plans.length > 1 && blocks.reduce((a, b) => a + b, 0) + 24 * (plans.length - 1) <= 1000;
     const graphH = sideBySide ? Math.max(...heights) : heights.reduce((a, b) => a + b, 0) + 10 * Math.max(0, plans.length - 1);
     for (const b of Object.values(boxes)) b.y += graphH + 10;
     for (const v of values) v.y += graphH + 10;
@@ -1082,12 +1314,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
           ? { id: v, kind: 'card', x: gx + q.d * colPitch, y: gy + q.r * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true }
           : { id: v, kind: 'card', x: gx + (q.x - p.origin) * slot, y: gy + q.d * rowTall, w: CIRCLE, h: CIRCLE, lane: -1, vertex: true, circle: true };
       }
-      // The caption is drawn from the group's left edge and is usually wider than the vertices under it, so it is what
-      // the canvas has to be wide enough for: at 12px monospace a character is about 7.2px, and a cut caption reads as
-      // a broken picture.
-      const capLabel = `${adjNames(adjNameOf.get(p.spec.outer) ?? []).join(', ') || p.spec.outer} (${heap[p.spec.outer].type})`;
-      const capW = `${capLabel}: graph, ${p.vids.length} vertices`.length * 7.2 + 8;
-      width = Math.max(width, gx + Math.max(widths[i], capW) + GEOM.pad);
+      width = Math.max(width, gx + blocks[i] + GEOM.pad);
       const gl = graphLinksFor(p.vids, p.edges, p.count, (id) => p.ord.get(id) ?? 0, boxes);
       if (p.spec.weights) {                                  // (to, weight) rows: the weight rides on the arrow
         const wm = new Map<string, number>();
@@ -1095,7 +1322,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
         for (const l of gl) { const w = wm.get([l.from, l.to].sort().join('|')); if (w !== undefined && !l.label) l.label = String(w); }
       }
       graphLinks.push(...gl);
-      if (sideBySide) gx += widths[i] + 24; else gy += heights[i] + 10;   // a second adjacency list draws beside the first, or below it
+      if (sideBySide) gx += blocks[i] + 24; else gy += heights[i] + 10;   // a second adjacency list draws beside the first, or below it
     });
   } else state.gaOrigin = undefined;
   const links: Link[] = [];
