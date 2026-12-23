@@ -594,44 +594,103 @@ export function graphReadingOf(a: AmbiguousSpec): AdjSpec {
 // ---- M6 graph mode -------------------------------------------------------------------------------------------------
 // A type is drawn as graph vertices when one of its fields holds a neighbour list: a list/array that only this one field
 // points at and whose items are all objects of the same type (or null). Node.neighbors, Node.children, vector<Node*> adj.
-// The list itself is then not drawn as a box: its items become edges. It stays in the Heap panel, the vertex's tooltip names it, and a
-// variable that points at it gets its name pill on the owning vertex. A list that two objects share is never hidden (the type then
-// keeps the plain array/card view). Items the recording cut off are counted on the vertex, never dropped silently.
-export interface GraphSpec { vertices: string[]; collapsed: Map<string, { owner: string; field: string }>; edgeFields: Map<string, string[]> }
+// An edge list whose items are edge records (Edge(target, weight)) is the same graph: Node.edges with Edge.target -> Node
+// and a numeric weight. The list and its edge records are then not drawn as boxes: they become weighted edges. They stay
+// in the Heap panel, the vertex's tooltip names the list, and a variable that points at the list gets its name pill on the
+// owning vertex. A list that two objects share is never hidden (the type then keeps the plain array/card view). Items the
+// recording cut off are counted on the vertex, never dropped silently.
+export interface EdgeRecordShape { targetField: string; weightField: string | null }
+export interface EdgeRecordList extends EdgeRecordShape { field: string }
+export interface GraphSpec {
+  vertices: string[];
+  collapsed: Map<string, { owner: string; field: string }>;
+  edgeFields: Map<string, string[]>;
+  edgeLists: Map<string, EdgeRecordList[]>;   // per vertex type: which list fields hold edge records, and how to read one
+  hidden: ReadonlySet<string>;                // edge records drawn as edges, not as cards
+}
+// Back pointers hold search state, not graph links: Dijkstra's parent, a chain's prev.
+export const BACK_POINTERS = new Set(['parent', 'prev', 'up', 'father', 'back', 'owner', 'pred']);
+const sameShape = (a: EdgeRecordShape, b: EdgeRecordShape) => a.targetField === b.targetField && a.weightField === b.weightField;
+// An edge record holds one pointer to a vertex and an optional numeric weight: Edge(target, weight).
+function edgeRecordShape(e: HeapNode, heap: Record<string, HeapNode>, vertexType: string): EdgeRecordShape | null {
+  if (!isRecord(e)) return null;
+  const fields = Object.entries(e.fields ?? {});
+  if (fields.length < 1 || fields.length > 2) return null;
+  const targets = fields.filter(([, v]) => v.kind === 'ref' && !!heap[v.id] && isRecord(heap[v.id]) && heap[v.id].type === vertexType);
+  if (targets.length !== 1) return null;
+  const rest = fields.filter(([k]) => k !== targets[0][0]);
+  if (!rest.length) return { targetField: targets[0][0], weightField: null };
+  const [wk, wv] = rest[0];
+  if (wv.kind !== 'scalar' || typeof wv.value !== 'number' || !Number.isFinite(wv.value)) return null;
+  return { targetField: targets[0][0], weightField: wk };
+}
 export function graphSpec(event: TraceEvent, known?: Map<string, string[]>): GraphSpec {
   const heap = event.heap, refs = new Map<string, number>(), bump = (v: Value) => { if (v.kind === 'ref') refs.set(v.id, (refs.get(v.id) ?? 0) + 1); };
   for (const n of Object.values(heap)) { Object.values(n.fields ?? {}).forEach(bump); (n.items ?? []).forEach(bump); (n.entries ?? []).forEach(([k, v]) => { bump(k); bump(v); }); }
-  const cand = new Map<string, { ok: boolean; any: boolean; arrs: [string, string][]; type: string; field: string }>();
-  for (const [nid, n] of Object.entries(heap)) {
+  const cand = new Map<string, { ok: boolean; any: boolean; arrs: [string, string][]; type: string; field: string;
+    mode?: 'neighbor' | 'edges'; shape?: EdgeRecordShape; edgeIds: string[] }>();
+  for (const nid of Object.keys(heap)) {
+    const n = heap[nid];
     if (!isRecord(n)) continue;
     for (const [k, v] of Object.entries(n.fields!)) {
       if (v.kind !== 'ref' || !heap[v.id] || !isArray(heap[v.id])) continue;
-      const arr = heap[v.id], key = `${n.type}\u0000${k}`, c = cand.get(key) ?? cand.set(key, { ok: true, any: false, arrs: [], type: n.type, field: k }).get(key)!;
+      const arr = heap[v.id], key = `${n.type}\u0000${k}`, c = cand.get(key) ?? cand.set(key, { ok: true, any: false, arrs: [], type: n.type, field: k, edgeIds: [] }).get(key)!;
       const items = arr.items ?? [];
-      const good = refs.get(v.id) === 1 && items.every((x) =>
-        (x.kind === 'ref' && !!heap[x.id] && isRecord(heap[x.id]) && heap[x.id].type === n.type)
-        || (x.kind === 'scalar' && x.value === null) || x.kind === 'truncated');
-      c.ok = c.ok && good; c.any = c.any || (good && items.some((x) => x.kind === 'ref')); c.arrs.push([v.id, nid]);
+      let mode: 'neighbor' | 'edges' | undefined, shape: EdgeRecordShape | undefined, ok = refs.get(v.id) === 1;
+      const edgeIds: string[] = [];
+      for (const x of items) {
+        if ((x.kind === 'scalar' && x.value === null) || x.kind === 'truncated') continue;
+        if (x.kind !== 'ref') { ok = false; break; }
+        const xn = heap[x.id];
+        if (!xn || !isRecord(xn)) { ok = false; break; }
+        if (xn.type === n.type) {
+          if (mode === 'edges') { ok = false; break; }
+          mode = 'neighbor';
+        } else {
+          const s = edgeRecordShape(xn, heap, n.type);
+          if (!s || mode === 'neighbor' || (shape && !sameShape(shape, s))) { ok = false; break; }
+          mode = 'edges'; shape = s; edgeIds.push(x.id);
+        }
+      }
+      if (ok) {
+        if (mode && c.mode && c.mode !== mode) c.ok = false;
+        if (mode) c.mode = mode;
+        if (mode === 'edges' && shape) {
+          if (c.shape && !sameShape(c.shape, shape)) c.ok = false;
+          else c.shape = shape;
+          c.edgeIds.push(...edgeIds);
+        }
+        c.any = c.any || mode !== undefined;
+      } else c.ok = false;
+      c.arrs.push([v.id, nid]);
     }
   }
-  const edgeFields = new Map<string, string[]>(), collapsed = new Map<string, { owner: string; field: string }>();
+  const edgeFields = new Map<string, string[]>(), edgeLists = new Map<string, EdgeRecordList[]>();
+  const collapsed = new Map<string, { owner: string; field: string }>(), hidden = new Set<string>();
   for (const c of cand.values()) if (c.ok && (c.any || known?.get(c.type)?.includes(c.field))) {
     (edgeFields.get(c.type) ?? edgeFields.set(c.type, []).get(c.type)!).push(c.field);
     for (const [a, o] of c.arrs) collapsed.set(a, { owner: o, field: c.field });
+    if (c.mode === 'edges' && c.shape) {
+      (edgeLists.get(c.type) ?? edgeLists.set(c.type, []).get(c.type)!).push({ field: c.field, ...c.shape });
+      for (const id of c.edgeIds) hidden.add(id);
+    }
   }
   // A type that is a graph later in the trace is a vertex from the start (its lists are still empty, or not assigned yet), unless one of its lists is shared or mixed now.
   if (known) for (const [type, fields] of known) if (!edgeFields.has(type) && ![...cand.values()].some((c) => c.type === type && !c.ok)) edgeFields.set(type, fields);
   const vertices = Object.keys(heap).filter((id) => isRecord(heap[id]) && edgeFields.has(heap[id].type));
-  return { vertices, collapsed, edgeFields };
+  return { vertices, collapsed, edgeFields, edgeLists, hidden };
 }
 const VERTEX = { w: 116, minH: 56, gapX: 44, gapY: 64 };
 const VERTEX_MAIN = ['value', 'val', 'data', 'key', 'name', 'label', 'id'];
-// What a vertex card shows: one main value, up to three other plain values. Pointer fields become the arrows.
+const VERTEX_SEARCH = ['dist', 'distance', 'd', 'g', 'h', 'f', 'cost', 'total'];
+// What a vertex card shows: one main value, up to three other plain values. Search values (dist, g, h, f) come first,
+// then the other plain values. Pointer fields become the arrows.
 export function vertexDisplay(node: HeapNode) {
-  const data = Object.entries(node.fields ?? {}).filter(([, v]) => !isPointer(v) && v.kind !== 'ref');
+  const data = Object.entries(node.fields ?? {}).filter(([, v]) => !isPointer(v));
   const mi = Math.max(0, data.findIndex(([k, v]) => VERTEX_MAIN.includes(k) && v.kind === 'scalar'));
   const main = data[mi] ?? null, restAll = data.filter((_, i) => i !== mi);
-  return { main, rest: restAll.slice(0, 3), more: restAll.length - Math.min(3, restAll.length) };
+  const rest = [...restAll.filter(([k]) => VERTEX_SEARCH.includes(k)), ...restAll.filter(([k]) => !VERTEX_SEARCH.includes(k))].slice(0, 3);
+  return { main, rest, more: restAll.length - rest.length };
 }
 // Neighbour-list items the recording did not capture (cut off by the tracer's depth or length limits), summed over a vertex's lists.
 export function vertexCutOff(heap: Record<string, HeapNode>, id: string, spec: GraphSpec): number {
@@ -643,15 +702,32 @@ export function vertexCutOff(heap: Record<string, HeapNode>, id: string, spec: G
   return n;
 }
 export const vertexHeight = (node: HeapNode, cut = 0) => { const d = vertexDisplay(node); return Math.max(VERTEX.minH, 30 + (d.rest.length + (d.more > 0 ? 1 : 0) + (cut > 0 ? 1 : 0)) * 13); };
-// Edges of one vertex, in field order: neighbour-list items first-to-last, then direct pointer fields to other vertices. Null slots are skipped.
-export function vertexEdges(heap: Record<string, HeapNode>, id: string, spec: GraphSpec): string[] {
-  const n = heap[id], out: string[] = [], listFields = new Set(spec.edgeFields.get(n.type) ?? []), vs = new Set(spec.vertices);
+export interface VertexEdge { to: string; weight?: string }
+// Edges of one vertex, in field order: neighbour-list items first-to-last, then direct pointer fields to other vertices.
+// An edge-record list reads its target field and carries its weight; a back pointer (parent, prev) is state, not an edge.
+export function vertexEdgeEntries(heap: Record<string, HeapNode>, id: string, spec: GraphSpec): VertexEdge[] {
+  const n = heap[id], out: VertexEdge[] = [], listFields = new Set(spec.edgeFields.get(n.type) ?? []), vs = new Set(spec.vertices);
+  const rules = new Map((spec.edgeLists.get(n.type) ?? []).map((r) => [r.field, r]));
   for (const [k, v] of Object.entries(n.fields ?? {})) {
     if (v.kind !== 'ref') continue;
-    if (listFields.has(k)) { const arr = heap[v.id]; if (arr?.items) for (const x of arr.items) if (x.kind === 'ref' && vs.has(x.id)) out.push(x.id); }
-    else if (vs.has(v.id)) out.push(v.id);
+    if (listFields.has(k)) {
+      const arr = heap[v.id], rule = rules.get(k);
+      if (!arr?.items) continue;
+      for (const x of arr.items) {
+        if (x.kind !== 'ref') continue;
+        if (!rule) { if (vs.has(x.id)) out.push({ to: x.id }); continue; }
+        const en = heap[x.id];
+        if (!en) continue;
+        const tv = en.fields?.[rule.targetField], wv = rule.weightField ? en.fields?.[rule.weightField] : undefined;
+        if (!tv || tv.kind !== 'ref' || !vs.has(tv.id)) continue;
+        out.push({ to: tv.id, weight: wv && wv.kind === 'scalar' && typeof wv.value === 'number' ? String(wv.value) : undefined });
+      }
+    } else if (!BACK_POINTERS.has(k) && vs.has(v.id)) out.push({ to: v.id });
   }
   return out;
+}
+export function vertexEdges(heap: Record<string, HeapNode>, id: string, spec: GraphSpec): string[] {
+  return vertexEdgeEntries(heap, id, spec).map((e) => e.to);
 }
 // A pointer from a list cell, an object row or a record field into a graph vertex: out of the source, then down into the top of the vertex.
 // Returns null when that curve would cross another box, so the caller keeps the obstacle router's path for it instead.
@@ -702,21 +778,32 @@ export function edgePath(a: Box, b: Box, boxes: Box[], both: boolean): { d: stri
 }
 
 // One line per pair of vertices. Two vertices that point at each other share one line with a head at both ends; a line
-// with one head is a one-way edge. A vertex that points at itself gets a small loop out of its right side.
-function graphLinksFor(vids: string[], edges: Map<string, string[]>, count: Map<string, number>, rank: (id: string) => number, boxes: Record<string, Box>): Link[] {
+// with one head is a one-way edge. A vertex that points at itself gets a small loop out of its right side. A weighted edge
+// carries its weight at the midpoint; a repeated edge keeps its ×N count beside the weight.
+function graphLinksFor(vids: string[], edges: Map<string, string[]>, count: Map<string, number>, rank: (id: string) => number, boxes: Record<string, Box>,
+  weights: Map<string, string[]> = new Map()): Link[] {
   const links: Link[] = [], allBoxes = Object.values(boxes), done = new Set<string>();
+  const labelOf = (ws: string[], n: number): string | undefined => {
+    if (!ws.length) return n > 1 ? `×${n}` : undefined;
+    const distinct = [...new Set(ws)], base = distinct.length === 1 ? distinct[0] : distinct.join('/');
+    return n > 1 ? `${base} ×${n}` : base;
+  };
   for (const a of vids) for (const t of edges.get(a)!) {
     const key = [a, t].sort().join('|'); if (done.has(key)) continue; done.add(key);
     const rev = edges.get(t)!.includes(a), ab = count.get(`${a}|${t}`) ?? 0, ba = count.get(`${t}|${a}`) ?? 0;
     const [from, to] = rank(a) <= rank(t) || !rev ? [a, t] : [t, a], both = rev;
     const { d, mid } = edgePath(boxes[from], boxes[to], allBoxes, both);
-    const label = both ? (ab > 1 || ba > 1 ? `×${from === a ? ab : ba} ×${from === a ? ba : ab}` : undefined) : (ab > 1 ? `×${ab}` : undefined);
+    const wAB = weights.get(`${a}|${t}`) ?? [], wBA = weights.get(`${t}|${a}`) ?? [];
+    const wFrom = from === a ? wAB : wBA, wTo = from === a ? wBA : wAB;
+    const nFrom = from === a ? ab : ba, nTo = from === a ? ba : ab;
+    const lf = labelOf(wFrom, nFrom), lt = labelOf(wTo, nTo);
+    const label = both ? (lf && lt ? (lf === lt ? lf : `${lf} ↔ ${lt}`) : lf ?? lt) : labelOf(wFrom, nFrom);
     links.push({ from, to, d, both, label, mid });
   }
   for (const v of vids) if (count.get(`${v}|${v}`)) {
     const b = boxes[v];
     links.push({ from: v, to: v, d: `M ${b.w + 1} ${b.h * 0.3} C ${b.w + 40} ${b.h * 0.3 - 14}, ${b.w + 40} ${b.h * 0.7 + 14}, ${b.w + 3} ${b.h * 0.7}`,
-      label: count.get(`${v}|${v}`)! > 1 ? `×${count.get(`${v}|${v}`)}` : undefined, mid: { x: b.w + 26, y: b.h * 0.5 + 4 } });
+      label: labelOf(weights.get(`${v}|${v}`) ?? [], count.get(`${v}|${v}`)!), mid: { x: b.w + 26, y: b.h * 0.5 + 4 } });
   }
   return links;
 }
@@ -851,7 +938,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   });
 
   const lanesH = Math.max(LANE_H, rowH.reduce((a, b) => a + b, 0)) + 12 + valuesH;
-  const cardIds = ids.filter((id) => !boxes[id] && !vertexSet.has(id) && !gs.collapsed.has(id) && !adjHidden.has(id) && !matHidden.has(id)).sort((a, b) => rank(a) - rank(b));
+  const cardIds = ids.filter((id) => !boxes[id] && !vertexSet.has(id) && !gs.collapsed.has(id) && !gs.hidden.has(id) && !adjHidden.has(id) && !matHidden.has(id)).sort((a, b) => rank(a) - rank(b));
   const wrapW = Math.max(width, 1000);
   // With a tree, plain object cards (like the table that owns the arrays) go in a band just above the arrays that hold pointers,
   // so their arrows drop onto the array without crossing the arrows that leave it. Arrays without pointers stay above the band.
@@ -921,10 +1008,14 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
   const graphLinks: Link[] = [];
   if (gs.vertices.length) {
     const vids = gs.vertices.slice().sort((a, b) => rank(a) - rank(b)), vset = new Set(vids);
-    const edges = new Map<string, string[]>(), count = new Map<string, number>();
+    const edges = new Map<string, string[]>(), count = new Map<string, number>(), weights = new Map<string, string[]>();
     for (const v of vids) {
-      const targets = vertexEdges(heap, v, gs);
-      for (const t of targets) count.set(`${v}|${t}`, (count.get(`${v}|${t}`) ?? 0) + 1);
+      const entries = vertexEdgeEntries(heap, v, gs);
+      for (const { to, weight } of entries) {
+        count.set(`${v}|${to}`, (count.get(`${v}|${to}`) ?? 0) + 1);
+        if (weight !== undefined) (weights.get(`${v}|${to}`) ?? weights.set(`${v}|${to}`, []).get(`${v}|${to}`)!).push(weight);
+      }
+      const targets = entries.map((e) => e.to);
       edges.set(v, [...new Set(targets)].filter((t) => t !== v && vset.has(t)));
     }
     const fresh = layeredLayout({ ids: vids, out: edges });
@@ -940,7 +1031,7 @@ export function buildScene(event: TraceEvent, state: LayoutState, extra?: Map<nu
     }
     width = Math.max(width, GEOM.pad + (Math.max(...sx.values()) - origin) * slot + VERTEX.w + GEOM.pad);
     totalH = Math.max(totalH, y0 + depth * rowTall + maxH + GEOM.belowH / 2);
-    graphLinks.push(...graphLinksFor(vids, edges, count, rank, boxes));
+    graphLinks.push(...graphLinksFor(vids, edges, count, rank, boxes, weights));
   }
   // Adjacency-list graphs: circles labelled by index, arrows from the inner lists. Same layout machinery as M6 graph mode,
   // positions remembered by synthetic vertex id (outer#label), so a vertex keeps its place across steps.

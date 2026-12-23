@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parseTrace } from '../src/parseTrace';
-import { buildScene, buildScenes, cloneLayoutState, graphSpec, linkPath, newLayoutState, sceneCache, vertexEdges } from '../src/structures';
+import { buildScene, buildScenes, cloneLayoutState, graphSpec, linkPath, newLayoutState, sceneCache, vertexDisplay, vertexEdges } from '../src/structures';
 import { layeredLayout, stabilize } from '../src/graphlayout';
 import type { Slot } from '../src/graphlayout';
 import type { Trace, TraceEvent } from '../src/types';
@@ -218,5 +218,62 @@ describe('trace-wide graph types stay truthful', () => {
     for (const e of t.events) for (const n of Object.values(e.heap)) if (n.type === 'list') { n.items = []; n.length = 0; }
     const s = buildScenes(t);
     s.forEach((sc, i) => { expect(sc.graph!.vertices, `event ${i}`).toHaveLength(0); for (const [id, n] of Object.entries(t.events[i].heap)) if (n.type === 'list') expect(sc.boxes[id]?.kind, `event ${i}`).toBe('array'); });
+  });
+});
+
+describe('weighted object graphs: Node.edges holds Edge(target, weight) records', () => {
+  const ref = (id: string) => ({ kind: 'ref' as const, id });
+  const int = (value: number) => ({ kind: 'scalar' as const, type: 'int', value });
+  const str = (value: string) => ({ kind: 'scalar' as const, type: 'str', value });
+  const nil = { kind: 'scalar' as const, type: 'NoneType', value: null };
+  const list = (...ids: string[]) => ({ type: 'list', items: ids.map(ref), length: ids.length });
+  const edge = (target: string, weight: number) => ({ type: 'Edge', fields: { target: ref(target), weight: int(weight) } });
+  const node = (name: string, edges: string, dist: number, parent: string | null) => ({ type: 'Node',
+    fields: { name: str(name), edges: ref(edges), dist: int(dist), parent: parent ? ref(parent) : nil } });
+  const heap: TraceEvent['heap'] = {
+    A: node('A', 'lA', 0, null), B: node('B', 'lB', 3, 'A'), C: node('C', 'lC', 2, 'A'),
+    lA: list('eAB', 'eAC'), lB: list('eBC'), lC: list(),
+    eAB: edge('B', 4), eAC: edge('C', 2), eBC: edge('C', 1),
+  };
+  const makeEv = (h: TraceEvent['heap']): TraceEvent => ({ step: 0, event: 'line', line: 1,
+    frames: [{ depth: 0, function: '<module>', line: 1, locals: { a: ref('A'), b: ref('B'), c: ref('C') } }], heap: h } as unknown as TraceEvent);
+  const ev = makeEv(heap);
+
+  it('reads weighted edges from Edge(target, weight) records and hides the lists and records', () => {
+    const gs = graphSpec(ev), scene = buildScene(ev, newLayoutState());
+    expect(gs.vertices).toEqual(['A', 'B', 'C']);
+    expect([...gs.collapsed.keys()].sort()).toEqual(['lA', 'lB', 'lC']);
+    expect([...gs.hidden].sort()).toEqual(['eAB', 'eAC', 'eBC']);
+    for (const v of ['A', 'B', 'C']) expect(scene.boxes[v]?.vertex).toBe(true);
+    for (const id of ['lA', 'lB', 'lC', 'eAB', 'eAC', 'eBC']) expect(scene.boxes[id]).toBeUndefined();
+  });
+
+  it('labels each edge with its weight and keeps parent out of the edges', () => {
+    const gs = graphSpec(ev), scene = buildScene(ev, newLayoutState());
+    expect(vertexEdges(heap, 'A', gs)).toEqual(['B', 'C']);
+    expect(vertexEdges(heap, 'B', gs)).toEqual(['C']);            // parent A is not an edge
+    const links = scene.links.filter((l) => gs.vertices.includes(l.from) && gs.vertices.includes(l.to));
+    expect(links.map((l) => `${l.from}>${l.to}:${l.label}`).sort()).toEqual(['A>B:4', 'A>C:2', 'B>C:1']);
+  });
+
+  it('keeps the lists visible when the records do not share one Edge(target, weight) shape', () => {
+    const e = makeEv({
+      A: { type: 'Node', fields: { name: str('A'), edges: ref('lA') } }, B: { type: 'Node', fields: { name: str('B'), edges: ref('lB') } },
+      lA: list('eAB'), lB: list('eBA'),
+      eAB: { type: 'Edge', fields: { target: ref('B'), weight: str('heavy') } }, eBA: edge('A', 1),
+    });
+    const s = buildScene(e, newLayoutState());
+    expect(graphSpec(e).vertices).toEqual([]);
+    expect(s.boxes.lA?.kind).toBe('array');                       // nothing silently hidden
+  });
+
+  it('shows search values such as dist or g/h/f before other values on a vertex card', () => {
+    const d = vertexDisplay({ type: 'Node', fields: { name: str('A'), x: int(0), y: int(0), edges: ref('l'), dist: int(3), g: int(3), h: int(4), f: int(7), parent: nil } });
+    expect(d.main?.[0]).toBe('name');
+    expect(d.rest.map(([k]) => k)).toEqual(['dist', 'g', 'h']);
+    expect(d.more).toBe(3);
+    const short = vertexDisplay({ type: 'Node', fields: { name: str('A'), x: int(0), dist: int(3), parent: nil } });
+    expect(short.rest.map(([k]) => k)).toEqual(['dist', 'x']);    // one search value does not hide the other values
+    expect(short.more).toBe(0);
   });
 });

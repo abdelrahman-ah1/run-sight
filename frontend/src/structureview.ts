@@ -9,12 +9,13 @@
 //   * one live field, with a second declared pointer slot that is always null -> the names decide, because the shape
 //     cannot tell a spine from a chain: left/right/child says a tree with one child, next/prev says a chain.
 //   * a cycle that only exists because of a back pointer (parent, prev) -> the name says it points back, the field is
-//     dropped, and the rest goes through the same tree test.
+//     dropped, and the rest goes through the same tree test. A type with only back pointers live (a search parent chain)
+//     is not a structure; a lone chain link (prev) is still a chain.
 //   * a name that contradicts the shape (next and prev both live, a shared child under left/right) -> no structure, the
 //     memory view stays. Names never decide alone and never override a shape that already answers the question.
 // Nothing here reads or changes trace snapshots.
 import type { HeapNode, TraceEvent, Value } from './types';
-import { CARD } from './structures';
+import { BACK_POINTERS, CARD } from './structures';
 import type { Box, CardRow, Link, Scene } from './structures';
 
 // One slot is one card plus the gap to the next; one row is the tallest card plus the gap under it.
@@ -27,7 +28,7 @@ export const SV = { slot: CARD.w + 40, rowGap: 56, pad: 28, maxRows: 8, minMembe
 export const NAMES = {
   tree: ['left', 'right', 'l', 'r', 'child', 'children', 'kid', 'kids'],
   chain: ['next', 'prev', 'succ', 'pred', 'link', 'tail', 'first'],
-  back: ['parent', 'prev', 'up', 'father', 'back', 'owner'],
+  back: [...BACK_POINTERS],
 };
 export const isTreeType = (t: string) => /tree|node|leaf/i.test(t) && !/list|chain|queue|stack/i.test(t);
 export const isChainType = (t: string) => /list|chain|queue|stack/i.test(t);
@@ -77,11 +78,18 @@ export function structureDecision(event: TraceEvent): { spec: StructureTree | nu
     // A back pointer makes a tree look cyclic. It is dropped only when another live field remains, and only because its
     // name says it points the other way: the shape alone cannot know which of two fields is the parent.
     const fwd = live.filter((k) => !NAMES.back.includes(k)), back = live.filter((k) => NAMES.back.includes(k));
-    const edgeFields = fwd.length ? fwd : live;
+    const edgeFields = fwd;
     const signals = [`type:${type}`, `fields:${edgeFields.join('+')}`, ...(back.length ? [`back:${back.join('+')}`] : []), ...(dead.length ? [`null:${dead.join('+')}`] : [])];
     // A shape that branches but is really a two-way chain: next and prev both live. Checked before a back pointer is
     // dropped, because prev is exactly the field that would be dropped.
     if (live.length >= 2 && live.every((k) => NAMES.chain.includes(k))) { decide('chain', 'name:chain-pair', signals); continue; }
+    // Only back pointers are live. A lone chain link (prev) still draws a chain; a parent chain (Dijkstra) is not a tree:
+    // those links describe how a search reached a node, not the structure's child edges.
+    if (!edgeFields.length) {
+      if (live.every((k) => NAMES.chain.includes(k))) decide('chain', `name:field:${live[0]}`, signals);
+      else decide('none', `back:${back.join('+')}`, signals);
+      continue;
+    }
     let by = edgeFields.length >= 2 ? 'shape' : '';
     if (!by) {
       // One live field: the shape cannot tell a spine from a chain. Names may answer, and only when the type declares a

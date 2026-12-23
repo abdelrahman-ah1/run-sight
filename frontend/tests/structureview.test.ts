@@ -173,6 +173,22 @@ describe('names as a secondary signal', () => {
     expect(decisionOf(e)!.by).toBe('name:chain-pair');
   });
 
+  it('does not call a parent chain a tree: parent is search state, not a child link (Dijkstra)', () => {
+    const heap = { o1: rec('Node', { name: num(1), dist: num(0), parent: nil }),
+      o2: rec('Node', { name: num(2), dist: num(2), parent: ref('o1') }),
+      o3: rec('Node', { name: num(3), dist: num(5), parent: ref('o2') }) };
+    const e = ev(heap, { a: ref('o1'), c: ref('o3') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('back:parent');
+  });
+
+  it('still calls a lone prev pointer a chain: only parent-style back pointers are rejected', () => {
+    const heap = { o1: rec('Item', { v: num(2), prev: ref('o2') }), o2: rec('Item', { v: num(1), prev: nil }) };
+    const e = ev(heap, { tail: ref('o1') });
+    expect(treeSpec(e)).toBeNull();
+    expect(decisionOf(e)!.by).toBe('name:field:prev');
+  });
+
   it('does not let left and right rescue a shared child: a name never overrides the shape', () => {
     const heap = { o1: tn(2, 'o2', 'o3'), o2: tn(1, null, null), o3: tn(3, 'o2', null) };
     const e = ev(heap, { root: ref('o1') });
