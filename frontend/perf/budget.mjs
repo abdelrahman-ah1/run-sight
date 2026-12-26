@@ -14,6 +14,12 @@
 // a matrix that keeps its grid and names the row it draws, and the arrow-in on a grid cell): 0.03 KB gzipped of new
 // code, over a baseline that was already sitting on the 155 limit, so the limit moves by 1 KB rather than by 0.03.
 // The first screen is unchanged at 89.3 KB of its 95 KB, and every replay timing is unchanged.
+// allJsKb went from 156 to 158 for the structure work that landed on main after #83 (weighted Node/Edge graphs, parent
+// chains kept out of trees, more Python graph shapes, captions spaced side by side): structures.ts went from 116 KB to
+// 133 KB of source, which is +2.3 KB gzipped on the build (155.1 -> 157.4 KB). None of it is dead weight to remove -
+// the only unused exports left are two helpers under a hundred bytes - so the limit moves to 158, one and a half KB
+// over the measurement rather than the 2.3 KB the feature cost. The first screen is unchanged at 89.3 KB of its 95 KB,
+// and the replay timings are unchanged (336 ms to open 10,000 steps, 33.5 ms Next, 33.4 ms seek).
 import { spawn } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
