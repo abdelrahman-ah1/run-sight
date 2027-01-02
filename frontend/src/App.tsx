@@ -509,7 +509,7 @@ export function App() {
     </> : null}</div>
     {!HAS_INTRO && !EMBED && <footer>
       <div className="rs-legal">
-        <span className="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span>
+        <span className="rs-copyright">© 2027 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</span>
         <span className="rs-acceptance">By using RunSight you accept the <a href="/terms">terms of use</a>, the <a href="/privacy">privacy notice</a> and the <a href="/cookies">cookies page</a>.</span>
       </div>
       <p className="rs-build">RunSight v{APP_VERSION_SHORT} · Trace v{TRACE_VERSION} (Python and C++)</p>

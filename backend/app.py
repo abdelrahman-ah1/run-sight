@@ -1271,7 +1271,7 @@ __HOME_FOOTER__
 # once: frontend/package.json for the app, backend/traceversion.py for the trace format.
 _HOME_FOOTER = (
     '<div class="rs-legal">'
-    '<p class="rs-copyright">© 2026 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>'
+    '<p class="rs-copyright">© 2027 <a href="https://www.linkedin.com/in/abdelrahman-a-azeez" target="_blank" rel="noopener noreferrer"><strong>Abdelrahman Ahmed Abdelazeez</strong></a>. All rights reserved.</p>'
     f'<p class="rs-acceptance">{ACCEPTANCE}</p>'
     '</div>'
     f'<p class="rs-build">RunSight v{APP_VERSION_SHORT} &middot; Trace v{TRACE_VERSION} (Python and C++)</p>'
